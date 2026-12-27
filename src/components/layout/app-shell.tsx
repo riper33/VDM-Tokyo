@@ -1,0 +1,236 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  LayoutDashboard,
+  Users,
+  Receipt,
+  AlertTriangle,
+  MessageSquare,
+  Package,
+  Network,
+  Wrench,
+  ClipboardList,
+  LifeBuoy,
+  BarChart3,
+  RefreshCw,
+  UserCog,
+  Settings,
+  ShieldCheck,
+  Menu,
+  X,
+  LogOut,
+  Wifi,
+} from "lucide-react";
+import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/config/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+
+const ICON_MAP = {
+  LayoutDashboard,
+  Users,
+  Receipt,
+  AlertTriangle,
+  MessageSquare,
+  Package,
+  Network,
+  Wrench,
+  ClipboardList,
+  LifeBuoy,
+  BarChart3,
+  RefreshCw,
+  UserCog,
+  Settings,
+  ShieldCheck,
+};
+
+interface AppShellProps {
+  children: React.ReactNode;
+  user: {
+    email: string;
+    fullName: string;
+    roleName: string | null;
+    roleCode: string | null;
+    permissions: string[];
+  };
+}
+
+export function AppShell({ children, user }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
+    if (!item.permission) return true;
+    if (user.roleCode === "SUPER_ADMIN") return true;
+    if (!user.roleCode) return item.phase === 1 && item.href === "/";
+    return user.permissions.includes(item.permission);
+  });
+
+  async function handleLogout() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    toast.success("Berhasil keluar dari VDM-Tokyo.");
+    router.push("/login");
+    router.refresh();
+  }
+
+  function renderNavLinks(onSelect?: () => void) {
+    return visibleItems.map((item: NavItem) => {
+      const Icon = ICON_MAP[item.icon];
+      const active =
+        item.href === "/"
+          ? pathname === "/"
+          : pathname.startsWith(item.href);
+
+      return (
+        <Link
+          key={item.href}
+          href={item.href}
+          onClick={onSelect}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+            active
+              ? "bg-electric-500 text-white shadow-sm"
+              : "text-slate-300 hover:bg-navy-800 hover:text-white"
+          )}
+        >
+          <span className="flex items-center gap-3 truncate">
+            <Icon className="h-4 w-4 shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </span>
+          {item.phase > 1 && (
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                active
+                  ? "bg-white/20 text-white"
+                  : "bg-navy-800 text-slate-400"
+              )}
+            >
+              P{item.phase}
+            </span>
+          )}
+        </Link>
+      );
+    });
+  }
+
+  return (
+    <div className="flex min-h-screen bg-[#F3F5F9]">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:flex">
+        <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-electric-500 shadow-sm">
+            <Wifi className="h-5 w-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold tracking-wide text-white">
+              VDM-Tokyo
+            </p>
+            <p className="truncate text-[11px] text-slate-400">
+              ISP & Warehouse Ops
+            </p>
+          </div>
+        </div>
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+          {renderNavLinks()}
+        </nav>
+        <div className="border-t border-white/10 p-4">
+          <div className="mb-3 rounded-lg bg-navy-800/80 p-3">
+            <p className="truncate text-xs font-semibold text-white">
+              {user.fullName}
+            </p>
+            <p className="truncate text-[11px] text-slate-400">{user.email}</p>
+            <span className="mt-1.5 inline-block rounded-full bg-electric-500/20 px-2 py-0.5 text-[10px] font-semibold text-electric-100">
+              {user.roleName ?? "Role belum ditetapkan"}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-navy-800 hover:text-white"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Keluar
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/60"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-10 flex w-72 flex-col bg-navy-900 text-white shadow-xl">
+            <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-electric-500">
+                  <Wifi className="h-4 w-4 text-white" />
+                </div>
+                <span className="text-sm font-bold">VDM-Tokyo</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-navy-800"
+                aria-label="Tutup menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+              {renderNavLinks(() => setMobileOpen(false))}
+            </nav>
+            <div className="border-t border-white/10 p-4">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-navy-800"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Keluar
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 lg:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
+              aria-label="Buka menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div>
+              <h1 className="text-sm font-semibold text-navy-900 lg:text-base">
+                VDM-Tokyo Operations Center
+              </h1>
+              <p className="hidden text-xs text-slate-500 sm:block">
+                Google Sheets (Primary) · Supabase PostgreSQL (Replica & App DB)
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="hidden rounded-full bg-electric-50 px-3 py-1 text-xs font-medium text-electric-700 md:inline-flex">
+              {user.roleName ?? "Pending Role"}
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 lg:p-8">{children}</main>
+      </div>
+    </div>
+  );
+}
