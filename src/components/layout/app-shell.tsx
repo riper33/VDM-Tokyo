@@ -86,10 +86,9 @@ export function AppShell({ children, user }: AppShellProps) {
 
   function renderNavLinks(onSelect?: () => void) {
     const groups: { key: NavItem["group"]; label: string }[] = [
-      { key: "utama", label: "Utama" },
-      { key: "keuangan", label: "Tagihan & WA" },
-      { key: "operasional", label: "Operasional" },
-      { key: "sistem", label: "Sistem" },
+      { key: "utama", label: "Operasional Utama" },
+      { key: "sistem", label: "Sistem & Akses" },
+      { key: "lanjutan", label: "Modul Lanjutan" },
     ];
 
     return groups.map((group) => {
@@ -146,16 +145,18 @@ export function AppShell({ children, user }: AppShellProps) {
     <div className="flex min-h-screen bg-[#F3F5F9]">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:flex">
-        <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-electric-500 shadow-sm">
-            <Wifi className="h-5 w-5 text-white" />
-          </div>
+        <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4">
+          <img
+            src="/logo.jpg"
+            alt="Engineer Japan Internet"
+            className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-amber-400/70 shadow-sm"
+          />
           <div className="min-w-0">
             <p className="truncate text-sm font-bold tracking-wide text-white">
               VDM-Tokyo
             </p>
-            <p className="truncate text-[11px] text-slate-400">
-              ISP & Warehouse Ops
+            <p className="truncate text-[10px] font-medium text-amber-300/90">
+              Engineer Japan Internet
             </p>
           </div>
         </div>
@@ -193,10 +194,17 @@ export function AppShell({ children, user }: AppShellProps) {
           <aside className="relative z-10 flex w-72 flex-col bg-navy-900 text-white shadow-xl">
             <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
               <div className="flex items-center gap-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-electric-500">
-                  <Wifi className="h-4 w-4 text-white" />
+                <img
+                  src="/logo.jpg"
+                  alt="Engineer Japan Internet"
+                  className="h-9 w-9 rounded-full object-cover ring-2 ring-amber-400/70"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white">VDM-Tokyo</p>
+                  <p className="text-[10px] text-amber-300/90">
+                    Engineer Japan Internet
+                  </p>
                 </div>
-                <span className="text-sm font-bold">VDM-Tokyo</span>
               </div>
               <button
                 type="button"
@@ -238,10 +246,10 @@ export function AppShell({ children, user }: AppShellProps) {
             </button>
             <div>
               <h1 className="text-sm font-semibold text-navy-900 lg:text-base">
-                VDM-Tokyo Operations Center
+                VDM-Tokyo · Engineer Japan Internet
               </h1>
               <p className="hidden text-xs text-slate-500 sm:block">
-                Google Sheets (Primary) · Supabase PostgreSQL (Replica & App DB)
+                SIMCARD · Pocket WiFi · Home WiFi — Google Sheets &amp; Supabase
               </p>
             </div>
           </div>

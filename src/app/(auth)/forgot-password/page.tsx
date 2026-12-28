@@ -56,14 +56,16 @@ export default function ForgotPasswordPage() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-4">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-electric-500 shadow-lg shadow-electric-500/30">
-            <Wifi className="h-6 w-6 text-white" />
-          </div>
+          <img
+            src="/logo.jpg"
+            alt="Engineer Japan Internet"
+            className="mb-3 h-20 w-20 rounded-full object-cover shadow-xl ring-2 ring-amber-400/80"
+          />
           <h1 className="text-2xl font-bold tracking-tight text-white">
             VDM-Tokyo
           </h1>
-          <p className="mt-1 text-sm text-slate-300">
-            Reset Password Akun Operasional
+          <p className="mt-1 text-xs font-medium tracking-wide text-amber-300">
+            ENGINEER JAPAN INTERNET
           </p>
         </div>
 

@@ -79,10 +79,15 @@ export default function SetPasswordPage() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900 px-4">
       <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white p-8 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-electric-500 shadow-md">
-            <Wifi className="h-6 w-6 text-white" />
-          </div>
+          <img
+            src="/logo.jpg"
+            alt="Engineer Japan Internet"
+            className="mb-3 h-16 w-16 rounded-full object-cover shadow-md ring-2 ring-amber-400/80"
+          />
           <h1 className="text-xl font-bold text-navy-900">VDM-Tokyo</h1>
+          <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-amber-600">
+            ENGINEER JAPAN INTERNET
+          </p>
           <p className="mt-1 text-xs text-slate-500">
             Atur Password Akun Operasional Anda
           </p>

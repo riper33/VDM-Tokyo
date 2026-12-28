@@ -16,17 +16,17 @@ import {
 } from "@/components/ui/card";
 
 const REPORT_TYPES = [
-  { key: "customers", label: "Customer Report", desc: "Daftar pelanggan aktif, nonaktif, paket, dan status bayar." },
-  { key: "revenue", label: "Monthly Revenue", desc: "Rekap invoice & nominal tagihan berdasarkan periode." },
-  { key: "payments", label: "Payment Report", desc: "Riwayat pembayaran masuk & status verifikasi." },
-  { key: "overdue", label: "Overdue Report", desc: "Daftar tagihan terlambat / tunggakan pelanggan." },
-  { key: "warehouse", label: "Warehouse Report", desc: "Inventori stok perangkat, lokasi, dan harga beli." },
-  { key: "stock_movement", label: "Stock Movement", desc: "Mutasi Stock In, Stock Out, Transfer, Adjustment, Opname." },
-  { key: "technicians", label: "Technician Performance", desc: "Data teknisi dan status penugasan." },
-  { key: "installations", label: "Installation Report", desc: "Daftar work order instalasi pelanggan baru." },
-  { key: "tickets", label: "Ticket Report", desc: "Rekap tiket gangguan, kategori, dan penyelesaian." },
-  { key: "whatsapp", label: "WhatsApp Delivery Report", desc: "Status pengiriman pesan Cloud API aktual." },
-  { key: "sync", label: "Synchronization Report", desc: "Log sinkronisasi Google Sheets → Supabase." },
+  { key: "customers", label: "Customer Report", desc: "Daftar pelanggan aktif, nonaktif, paket SIM/WiFi, dan status bayar.", active: true },
+  { key: "overdue", label: "Overdue Report", desc: "Daftar tagihan terlambat / tunggakan pelanggan.", active: true },
+  { key: "sync", label: "Synchronization Report", desc: "Log sinkronisasi Google Sheets → Supabase.", active: true },
+  { key: "revenue", label: "Monthly Revenue", desc: "Rekap invoice & nominal tagihan berdasarkan periode.", active: false },
+  { key: "payments", label: "Payment Report", desc: "Riwayat pembayaran masuk & status verifikasi.", active: false },
+  { key: "warehouse", label: "Warehouse Report", desc: "Inventori stok perangkat, lokasi, dan harga beli.", active: false },
+  { key: "stock_movement", label: "Stock Movement", desc: "Mutasi Stock In, Stock Out, Transfer, Adjustment, Opname.", active: false },
+  { key: "technicians", label: "Technician Performance", desc: "Data teknisi dan status penugasan.", active: false },
+  { key: "installations", label: "Installation Report", desc: "Daftar work order instalasi pelanggan baru.", active: false },
+  { key: "tickets", label: "Ticket Report", desc: "Rekap tiket gangguan, kategori, dan penyelesaian.", active: false },
+  { key: "whatsapp", label: "WhatsApp Delivery Report", desc: "Status pengiriman pesan Cloud API aktual.", active: false },
 ];
 
 export function ReportsClient({
@@ -60,11 +60,11 @@ export function ReportsClient({
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(14);
     doc.setFont("helvetica", "bold");
-    doc.text("VDM-Tokyo", 14, 10);
+    doc.text("VDM-Tokyo · Engineer Japan Internet", 14, 10);
 
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setFont("helvetica", "normal");
-    doc.text(title, 14, 17);
+    doc.text(`${title} — SIMCARD · Pocket WiFi · Home WiFi`, 14, 17);
 
     doc.setFontSize(8.5);
     doc.text(subtitle, pageWidth - 14, 10, { align: "right" });
@@ -290,10 +290,17 @@ export function ReportsClient({
         {REPORT_TYPES.map((rep) => (
           <Card key={rep.key} className="flex flex-col justify-between">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <BarChart3 className="h-4 w-4 text-electric-500" />
-                {rep.label}
-              </CardTitle>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <BarChart3 className="h-4 w-4 text-electric-500" />
+                  {rep.label}
+                </CardTitle>
+                {rep.active && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    Data Aktif
+                  </span>
+                )}
+              </div>
               <CardDescription>{rep.desc}</CardDescription>
             </CardHeader>
             <CardContent className="grid grid-cols-2 gap-2">

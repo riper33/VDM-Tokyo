@@ -17,11 +17,12 @@ export interface NavItem {
     | "UserCog"
     | "Settings"
     | "ShieldCheck";
-  group: "utama" | "keuangan" | "operasional" | "sistem";
+  group: "utama" | "sistem" | "lanjutan";
   permission?: string;
 }
 
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
+  // Utama — langsung dipakai dengan 15.056+ data real Google Sheets
   { label: "Dashboard", href: "/", icon: "LayoutDashboard", group: "utama" },
   {
     label: "Customers",
@@ -31,11 +32,18 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     permission: "customers.read",
   },
   {
-    label: "Data Synchronization",
-    href: "/sync",
-    icon: "RefreshCw",
+    label: "Overdue Customers",
+    href: "/overdue",
+    icon: "AlertTriangle",
     group: "utama",
-    permission: "sync.read",
+    permission: "billing.read",
+  },
+  {
+    label: "WhatsApp Center",
+    href: "/whatsapp",
+    icon: "MessageSquare",
+    group: "utama",
+    permission: "whatsapp.read",
   },
   {
     label: "Reports & Analytics",
@@ -45,61 +53,14 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     permission: "reports.read",
   },
   {
-    label: "WhatsApp Center",
-    href: "/whatsapp",
-    icon: "MessageSquare",
-    group: "keuangan",
-    permission: "whatsapp.read",
+    label: "Data Synchronization",
+    href: "/sync",
+    icon: "RefreshCw",
+    group: "utama",
+    permission: "sync.read",
   },
-  {
-    label: "Billing & Payments",
-    href: "/billing",
-    icon: "Receipt",
-    group: "keuangan",
-    permission: "billing.read",
-  },
-  {
-    label: "Overdue Customers",
-    href: "/overdue",
-    icon: "AlertTriangle",
-    group: "keuangan",
-    permission: "billing.read",
-  },
-  {
-    label: "Support Tickets",
-    href: "/tickets",
-    icon: "LifeBuoy",
-    group: "operasional",
-    permission: "tickets.read",
-  },
-  {
-    label: "Warehouse",
-    href: "/warehouse",
-    icon: "Package",
-    group: "operasional",
-    permission: "warehouse.read",
-  },
-  {
-    label: "Network Devices",
-    href: "/network-devices",
-    icon: "Network",
-    group: "operasional",
-    permission: "network.read",
-  },
-  {
-    label: "Technicians",
-    href: "/technicians",
-    icon: "Wrench",
-    group: "operasional",
-    permission: "technicians.read",
-  },
-  {
-    label: "Work Orders",
-    href: "/work-orders",
-    icon: "ClipboardList",
-    group: "operasional",
-    permission: "technicians.read",
-  },
+
+  // Sistem & Hak Akses
   {
     label: "User Management",
     href: "/users",
@@ -120,5 +81,49 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: "ShieldCheck",
     group: "sistem",
     permission: "audit.read",
+  },
+
+  // Modul Operasional Lanjutan (opsional bila mulai digunakan)
+  {
+    label: "Billing & Payments",
+    href: "/billing",
+    icon: "Receipt",
+    group: "lanjutan",
+    permission: "billing.read",
+  },
+  {
+    label: "Warehouse",
+    href: "/warehouse",
+    icon: "Package",
+    group: "lanjutan",
+    permission: "warehouse.read",
+  },
+  {
+    label: "Network Devices",
+    href: "/network-devices",
+    icon: "Network",
+    group: "lanjutan",
+    permission: "network.read",
+  },
+  {
+    label: "Technicians",
+    href: "/technicians",
+    icon: "Wrench",
+    group: "lanjutan",
+    permission: "technicians.read",
+  },
+  {
+    label: "Work Orders",
+    href: "/work-orders",
+    icon: "ClipboardList",
+    group: "lanjutan",
+    permission: "technicians.read",
+  },
+  {
+    label: "Support Tickets",
+    href: "/tickets",
+    icon: "LifeBuoy",
+    group: "lanjutan",
+    permission: "tickets.read",
   },
 ];
