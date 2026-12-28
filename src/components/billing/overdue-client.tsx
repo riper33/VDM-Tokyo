@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, MessageSquare, ExternalLink } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrencyIDR } from "@/lib/utils";
+import { formatCurrencyIDR, buildWhatsAppUrl } from "@/lib/utils";
 
 export interface OverdueRow {
   invoice_id: string | null;
@@ -35,15 +35,12 @@ const BUCKETS: { key: BucketKey; label: string }[] = [
 ];
 
 function buildQuickWaUrl(row: OverdueRow): string | null {
-  const digits = (row.whatsapp_number ?? "").replace(/[^\d]/g, "");
-  if (digits.length < 7) return null;
-  const phone = digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
   const name = row.customer_name || "Pelanggan";
   const pkg = row.package_name || "layanan internet";
   const days = Number(row.days_overdue ?? 0);
   const amount = row.balance_due ? ` sebesar ${formatCurrencyIDR(row.balance_due)}` : "";
   const msg = `Yth. ${name},\n\nKami dari VDM-Tokyo mengingatkan bahwa tagihan paket *${pkg}*${amount} telah melewati jatuh tempo (${days} hari).\n\nMohon segera melakukan pembayaran agar layanan tetap aktif. Terima kasih.\n\nVDM-Tokyo Customer Service`;
-  return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+  return buildWhatsAppUrl(row.whatsapp_number, msg);
 }
 
 export function OverdueClient({ rows }: { rows: OverdueRow[] }) {

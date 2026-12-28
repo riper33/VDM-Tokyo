@@ -64,30 +64,36 @@ export async function runCustomerSync(options: {
   let failed = 0;
 
   try {
-    // 2. Get existing state & Supabase customer checksums (never delete on read error!)
-    const [{ data: existingState }, { data: existingCustomers }] =
-      await Promise.all([
-        admin
-          .from("synchronization_state")
-          .select("*")
-          .eq("source_name", sourceName)
-          .maybeSingle(),
-        admin
-          .from("customers")
-          .select("id, customer_code, sync_checksum, source_updated_at")
-          .is("deleted_at", null),
-      ]);
+    // 2. Get existing state & ALL Supabase customer checksums (paginate past 1,000-row API default)
+    const { data: existingState } = await admin
+      .from("synchronization_state")
+      .select("*")
+      .eq("source_name", sourceName)
+      .maybeSingle();
 
     const existingMap = new Map<
       string,
       { id: string; checksum: string | null; sourceUpdatedAt: string | null }
     >();
-    for (const c of existingCustomers ?? []) {
-      existingMap.set(c.customer_code, {
-        id: c.id,
-        checksum: c.sync_checksum,
-        sourceUpdatedAt: c.source_updated_at,
-      });
+    let offset = 0;
+    const FETCH_CHUNK = 1000;
+    while (true) {
+      const { data: chunk, error: fetchErr } = await admin
+        .from("customers")
+        .select("id, customer_code, sync_checksum, source_updated_at")
+        .is("deleted_at", null)
+        .range(offset, offset + FETCH_CHUNK - 1);
+      if (fetchErr) throw fetchErr;
+      if (!chunk || chunk.length === 0) break;
+      for (const c of chunk) {
+        existingMap.set(c.customer_code, {
+          id: c.id,
+          checksum: c.sync_checksum,
+          sourceUpdatedAt: c.source_updated_at,
+        });
+      }
+      if (chunk.length < FETCH_CHUNK) break;
+      offset += FETCH_CHUNK;
     }
 
     const cursorTime = existingState?.cursor_updated_at
@@ -183,27 +189,50 @@ export async function runCustomerSync(options: {
       const sheetData = await readCustomerSheetRows();
       totalSpreadsheetRows = sheetData.rows.length;
 
+      // Deduplicate by customer_code (sheetData.rows is sorted oldest -> newest tab)
+      const dedupedToUpsert = new Map<
+        string,
+        {
+          payload: Record<string, unknown>;
+          existed: boolean;
+          rowNumber: number;
+          raw: Record<string, string>;
+        }
+      >();
+      const failedInserts: {
+        sync_log_id: string;
+        source_name: string;
+        external_record_id: string | null;
+        source_row_number: number;
+        raw_payload: NonNullable<Json>;
+        error_message: string;
+        status: string;
+      }[] = [];
+
+      const nowSyncIso = new Date().toISOString();
+
       for (const row of sheetData.rows) {
         const raw = rowToRawObject(row.headers, row.values, row.tabName);
         const mapped = mapRawObjectToCustomer(raw);
 
         if (!mapped.ok) {
           failed++;
-          await admin.from("synchronization_failed_records").insert({
-            sync_log_id: logId,
-            source_name: sourceName,
-            external_record_id: mapped.externalId,
-            source_row_number: row.rowNumber,
-            raw_payload: raw as NonNullable<Json>,
-            error_message: mapped.error,
-            status: "PENDING",
-          });
+          if (failedInserts.length < 200) {
+            failedInserts.push({
+              sync_log_id: logId,
+              source_name: sourceName,
+              external_record_id: mapped.externalId,
+              source_row_number: row.rowNumber,
+              raw_payload: raw as NonNullable<Json>,
+              error_message: mapped.error,
+              status: "PENDING",
+            });
+          }
           continue;
         }
 
         const existing = existingMap.get(mapped.data.customer_code);
 
-        // Incremental skip logic: if unchanged checksum and not newer than cursor
         if (options.mode === "INCREMENTAL" && existing) {
           const rowTime = mapped.data.source_updated_at
             ? new Date(mapped.data.source_updated_at).getTime()
@@ -221,40 +250,61 @@ export async function runCustomerSync(options: {
           continue;
         }
 
-        const { error: upsertErr } = await admin.from("customers").upsert(
-          {
+        dedupedToUpsert.set(mapped.data.customer_code, {
+          payload: {
             ...mapped.data,
             source_system: "GOOGLE_SHEETS",
             source_row_number: row.rowNumber,
             sync_checksum: mapped.checksum,
-            last_synced_at: new Date().toISOString(),
+            last_synced_at: nowSyncIso,
           },
-          { onConflict: "customer_code" }
-        );
+          existed: Boolean(existing),
+          rowNumber: row.rowNumber,
+          raw,
+        });
 
-        if (upsertErr) {
-          failed++;
+        if (mapped.data.source_updated_at) {
+          if (
+            !maxSourceUpdatedAt ||
+            new Date(mapped.data.source_updated_at).getTime() >
+              new Date(maxSourceUpdatedAt).getTime()
+          ) {
+            maxSourceUpdatedAt = mapped.data.source_updated_at;
+          }
+        }
+      }
+
+      if (failedInserts.length > 0) {
+        await admin.from("synchronization_failed_records").insert(failedInserts);
+      }
+
+      // Batch upsert in chunks of 500 rows for high speed on 15k+ rows
+      const upsertItems = Array.from(dedupedToUpsert.values());
+      const UPSERT_CHUNK = 500;
+      for (let i = 0; i < upsertItems.length; i += UPSERT_CHUNK) {
+        const batch = upsertItems.slice(i, i + UPSERT_CHUNK);
+        const { error: batchErr } = await admin
+          .from("customers")
+          .upsert(
+            batch.map((b) => b.payload) as never[],
+            { onConflict: "customer_code" }
+          );
+
+        if (batchErr) {
+          failed += batch.length;
           await admin.from("synchronization_failed_records").insert({
             sync_log_id: logId,
             source_name: sourceName,
-            external_record_id: mapped.data.customer_code,
-            source_row_number: row.rowNumber,
-            raw_payload: raw as NonNullable<Json>,
-            error_message: upsertErr.message,
+            external_record_id: `batch_${i}_${i + batch.length}`,
+            source_row_number: batch[0]?.rowNumber ?? 0,
+            raw_payload: { error: batchErr.message, count: batch.length } as NonNullable<Json>,
+            error_message: batchErr.message,
             status: "PENDING",
           });
         } else {
-          if (existing) updated++;
-          else inserted++;
-
-          if (mapped.data.source_updated_at) {
-            if (
-              !maxSourceUpdatedAt ||
-              new Date(mapped.data.source_updated_at).getTime() >
-                new Date(maxSourceUpdatedAt).getTime()
-            ) {
-              maxSourceUpdatedAt = mapped.data.source_updated_at;
-            }
+          for (const b of batch) {
+            if (b.existed) updated++;
+            else inserted++;
           }
         }
       }

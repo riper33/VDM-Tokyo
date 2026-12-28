@@ -21,6 +21,11 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import {
+  buildWhatsAppUrl,
+  BILLING_CYCLE_PRESETS,
+  extractBillingCycle,
+} from "@/lib/utils";
 import type { Database } from "@/types/database";
 
 type CustomerRow = Database["public"]["Tables"]["customers"]["Row"];
@@ -65,11 +70,7 @@ function extractShipment(notes: string | null): string | null {
 }
 
 function toWaHref(raw: string): string | null {
-  const digits = raw.replace(/[^\d]/g, "");
-  if (digits.length < 7) return null;
-  // Normalize Japan local numbers (leading 7/8/9 without country code) or Indonesia 08...
-  if (digits.startsWith("0")) return `https://wa.me/62${digits.slice(1)}`;
-  return `https://wa.me/${digits}`;
+  return buildWhatsAppUrl(raw);
 }
 
 const EMPTY_FORM = {
@@ -86,6 +87,7 @@ const EMPTY_FORM = {
   monthly_price: "0",
   installation_date: "",
   billing_due_day: "10",
+  billing_cycle: "",
   customer_status: "ACTIVE",
   payment_status: "UNPAID",
   installed_by_technician_id: "",
@@ -195,6 +197,7 @@ export function CustomersClient({
       monthly_price: String(c.monthly_price ?? 0),
       installation_date: c.installation_date ?? "",
       billing_due_day: c.billing_due_day ? String(c.billing_due_day) : "",
+      billing_cycle: extractBillingCycle(c.notes) ?? "",
       customer_status: c.customer_status,
       payment_status: c.payment_status,
       installed_by_technician_id: c.installed_by_technician_id ?? "",
@@ -211,17 +214,36 @@ export function CustomersClient({
     e.preventDefault();
     setSaving(true);
     try {
+      const cleanedNotes = (form.notes || "")
+        .replace(/\s*\|\s*Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}/gi, "")
+        .replace(/^Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}\s*\|\s*/i, "")
+        .replace(/^Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}$/i, "")
+        .trim();
+      const mergedNotes = form.billing_cycle
+        ? cleanedNotes
+          ? `${cleanedNotes} | Siklus: ${form.billing_cycle}`
+          : `Siklus: ${form.billing_cycle}`
+        : cleanedNotes;
+
+      // Support end-of-month cycle like "31-1" cleanly by storing due_day = 1 when cycle is 31-1
+      const derivedDueDay =
+        form.billing_cycle === "31-1"
+          ? 1
+          : form.billing_due_day
+            ? Number(form.billing_due_day)
+            : null;
+
       const payload = {
         ...form,
+        notes: mergedNotes,
         latitude: form.latitude ? Number(form.latitude) : null,
         longitude: form.longitude ? Number(form.longitude) : null,
         package_id: form.package_id || null,
         installed_by_technician_id: form.installed_by_technician_id || null,
         monthly_price: Number(form.monthly_price || 0),
-        billing_due_day: form.billing_due_day
-          ? Number(form.billing_due_day)
-          : null,
+        billing_due_day: derivedDueDay,
       };
+      delete (payload as Record<string, unknown>).billing_cycle;
 
       const url = editingId ? `/api/customers/${editingId}` : "/api/customers";
       const method = editingId ? "PATCH" : "POST";
@@ -516,7 +538,11 @@ export function CustomersClient({
                       <p>{c.area_zone ?? "—"}</p>
                       <p className="text-[11px] text-slate-400">
                         {c.installation_date ?? "—"}
-                        {c.billing_due_day ? ` · Tgl ${c.billing_due_day}` : ""}
+                        {extractBillingCycle(c.notes)
+                          ? ` · Siklus ${extractBillingCycle(c.notes)}`
+                          : c.billing_due_day
+                            ? ` · Tgl ${c.billing_due_day}`
+                            : ""}
                       </p>
                     </td>
                     <td className="py-3 pr-4 text-slate-600">
@@ -676,6 +702,22 @@ export function CustomersClient({
                     setForm({ ...form, monthly_price: e.target.value })
                   }
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Siklus Jatuh Tempo (1–31 / 31–1)</Label>
+                <select
+                  value={form.billing_cycle}
+                  onChange={(e) =>
+                    setForm({ ...form, billing_cycle: e.target.value })
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+                >
+                  {BILLING_CYCLE_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="space-y-1.5">
                 <Label>Tanggal Jatuh Tempo (1–31)</Label>

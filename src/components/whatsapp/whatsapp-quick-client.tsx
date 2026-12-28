@@ -24,6 +24,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { normalizeWhatsAppDigits, buildWhatsAppUrl } from "@/lib/utils";
 
 export interface WaCustomerItem {
   id: string;
@@ -100,13 +101,6 @@ const TEMPLATE_CATEGORIES: TemplateCategory[] = [
   },
 ];
 
-function formatWaPhone(raw: string): string | null {
-  const digits = raw.replace(/[^\d]/g, "");
-  if (digits.length < 7) return null;
-  if (digits.startsWith("0")) return `62${digits.slice(1)}`;
-  return digits;
-}
-
 function renderTemplate(template: string, item: WaCustomerItem): string {
   return template
     .replaceAll("{{customer_name}}", item.full_name)
@@ -118,9 +112,11 @@ function renderTemplate(template: string, item: WaCustomerItem): string {
 }
 
 function getWaUrl(item: WaCustomerItem, message: string): string | null {
-  const phone = formatWaPhone(item.whatsapp_number);
-  if (!phone) return null;
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  return buildWhatsAppUrl(item.whatsapp_number, message);
+}
+
+function formatWaPhone(raw: string): string | null {
+  return normalizeWhatsAppDigits(raw);
 }
 
 export function WhatsAppQuickClient({
