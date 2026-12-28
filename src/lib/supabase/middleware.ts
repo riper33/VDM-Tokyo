@@ -4,12 +4,19 @@ import { getPublicSupabaseEnv } from "@/lib/env";
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
-  const isAuthPage = pathname.startsWith("/login") || pathname.startsWith("/set-password");
+  const isAuthPage =
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/forgot-password") ||
+    pathname.startsWith("/set-password");
   const isPublicApi =
     pathname.startsWith("/api/cron/") || pathname.startsWith("/api/webhooks/");
 
-  // Skip remote auth verification for public webhook/cron endpoints or password setup
-  if (isPublicApi || pathname.startsWith("/set-password")) {
+  // Skip remote auth verification for public webhook/cron endpoints or password setup/reset
+  if (
+    isPublicApi ||
+    pathname.startsWith("/set-password") ||
+    pathname.startsWith("/forgot-password")
+  ) {
     return NextResponse.next({ request });
   }
 

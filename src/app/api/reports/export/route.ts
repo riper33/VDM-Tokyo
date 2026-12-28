@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
 
   const sp = request.nextUrl.searchParams;
   const type = sp.get("type") ?? "customers";
+  const format = (sp.get("format") ?? "csv").toLowerCase();
   const from = sp.get("from")?.trim() || "";
   const to = sp.get("to")?.trim() || "";
 
@@ -38,13 +39,16 @@ export async function GET(request: NextRequest) {
   let rows: unknown[][] = [];
 
   if (type === "customers") {
-    const { data } = await supabase
+    let q = supabase
       .from("customers")
-      .select("customer_code, full_name, whatsapp_number, area_zone, package_name, monthly_price, customer_status, payment_status, created_at")
+      .select("customer_code, full_name, whatsapp_number, area_zone, package_name, installation_date, customer_status, payment_status")
       .is("deleted_at", null)
-      .order("customer_code");
-    headers = ["Customer ID", "Nama", "WhatsApp", "Wilayah", "Paket", "Harga", "Status", "Pembayaran", "Dibuat"];
-    rows = (data ?? []).map((r) => [r.customer_code, r.full_name, r.whatsapp_number, r.area_zone, r.package_name, r.monthly_price, r.customer_status, r.payment_status, r.created_at]);
+      .order("installation_date", { ascending: false, nullsFirst: false });
+    if (from) q = q.gte("installation_date", from);
+    if (to) q = q.lte("installation_date", to);
+    const { data } = await q.limit(format === "json" ? 2000 : 20000);
+    headers = ["SMARTPIT / ID", "Nama", "WhatsApp", "Bulan Order", "Paket", "Tgl Order", "Status", "Pembayaran"];
+    rows = (data ?? []).map((r) => [r.customer_code, r.full_name, r.whatsapp_number, r.area_zone, r.package_name, r.installation_date, r.customer_status, r.payment_status]);
   } else if (type === "revenue" || type === "overdue") {
     let q = supabase
       .from("invoices")
@@ -130,6 +134,21 @@ export async function GET(request: NextRequest) {
       .order("started_at", { ascending: false });
     headers = ["Mode", "Trigger", "Status", "Sheet Rows", "Supabase Rows", "Inserted", "Updated", "Failed", "Waktu"];
     rows = (data ?? []).map((r) => [r.sync_mode, r.trigger_type, r.status, r.total_spreadsheet_rows, r.total_supabase_rows, r.records_inserted, r.records_updated, r.records_failed, r.started_at]);
+  }
+
+  if (format === "json") {
+    return NextResponse.json(
+      {
+        type,
+        from: from || null,
+        to: to || null,
+        headers,
+        rows,
+        total: rows.length,
+        generatedAt: new Date().toISOString(),
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   const csv =
