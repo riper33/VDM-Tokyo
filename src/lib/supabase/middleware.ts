@@ -4,18 +4,35 @@ import { getPublicSupabaseEnv } from "@/lib/env";
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  const searchParams = request.nextUrl.searchParams;
+  const hasAuthCallbackParam =
+    searchParams.has("code") ||
+    (searchParams.has("token_hash") && searchParams.has("type"));
+
+  // If Supabase redirects an invite/reset link to "/" (Site URL fallback),
+  // forward directly to /set-password preserving the code/token params!
+  if (hasAuthCallbackParam && pathname !== "/auth/callback" && pathname !== "/set-password") {
+    const setupUrl = request.nextUrl.clone();
+    setupUrl.pathname = "/set-password";
+    return NextResponse.redirect(setupUrl);
+  }
+
   const isAuthPage =
     pathname.startsWith("/login") ||
     pathname.startsWith("/forgot-password") ||
-    pathname.startsWith("/set-password");
+    pathname.startsWith("/set-password") ||
+    pathname.startsWith("/auth/callback");
   const isPublicApi =
-    pathname.startsWith("/api/cron/") || pathname.startsWith("/api/webhooks/");
+    pathname.startsWith("/api/cron/") ||
+    pathname.startsWith("/api/webhooks/") ||
+    pathname.startsWith("/api/exchange-rate");
 
-  // Skip remote auth verification for public webhook/cron endpoints or password setup/reset
+  // Skip remote auth verification for public webhook/cron/callback/setup routes
   if (
     isPublicApi ||
     pathname.startsWith("/set-password") ||
-    pathname.startsWith("/forgot-password")
+    pathname.startsWith("/forgot-password") ||
+    pathname.startsWith("/auth/callback")
   ) {
     return NextResponse.next({ request });
   }

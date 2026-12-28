@@ -2,7 +2,7 @@
 
 import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Wifi, Loader2, CheckCircle2, KeyRound } from "lucide-react";
+import { Loader2, CheckCircle2, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -20,15 +20,72 @@ export default function SetPasswordPage() {
   useEffect(() => {
     const supabase = createClient();
 
-    // Handle invite/recovery session automatically via Supabase client
     async function init() {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session) {
-        setReady(true);
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get("code");
+        const tokenHash = params.get("token_hash");
+        const type = params.get("type") as
+          | "invite"
+          | "recovery"
+          | "signup"
+          | "magiclink"
+          | "email"
+          | null;
+
+        // 1. Handle PKCE code (?code=...)
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (!error) {
+            setReady(true);
+            setChecking(false);
+            return;
+          }
+        }
+
+        // 2. Handle OTP token hash (?token_hash=...&type=invite|recovery)
+        if (tokenHash && type) {
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHash,
+            type,
+          });
+          if (!error) {
+            setReady(true);
+            setChecking(false);
+            return;
+          }
+        }
+
+        // 3. Handle implicit hash tokens (#access_token=...&refresh_token=...)
+        if (window.location.hash && window.location.hash.includes("access_token")) {
+          const hashParams = new URLSearchParams(
+            window.location.hash.replace(/^#/, "")
+          );
+          const accessToken = hashParams.get("access_token");
+          const refreshToken = hashParams.get("refresh_token");
+          if (accessToken && refreshToken) {
+            const { error } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            if (!error) {
+              setReady(true);
+              setChecking(false);
+              return;
+            }
+          }
+        }
+
+        // 4. Fallback: check existing session (set by /auth/callback)
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session) {
+          setReady(true);
+        }
+      } finally {
+        setChecking(false);
       }
-      setChecking(false);
     }
 
     const {
@@ -96,7 +153,7 @@ export default function SetPasswordPage() {
         {checking ? (
           <div className="flex flex-col items-center gap-2 py-8 text-xs text-slate-500">
             <Loader2 className="h-6 w-6 animate-spin text-electric-500" />
-            Memverifikasi tautan undangan...
+            Memverifikasi tautan undangan / reset password...
           </div>
         ) : done ? (
           <div className="flex flex-col items-center gap-2 py-6 text-center text-sm text-emerald-700">
@@ -106,8 +163,8 @@ export default function SetPasswordPage() {
         ) : !ready ? (
           <div className="space-y-4 text-center">
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
-              Tautan undangan tidak valid atau sudah kedaluwarsa. Minta Super Admin
-              mengirim ulang undangan dari menu User Management.
+              Tautan tidak valid atau sudah kedaluwarsa. Minta undangan baru
+              dari Super Admin atau gunakan menu <strong>Lupa Password</strong>.
             </p>
             <Button
               variant="outline"
@@ -152,7 +209,7 @@ export default function SetPasswordPage() {
               ) : (
                 <KeyRound className="h-4 w-4" />
               )}
-              Simpan Password & Masuk
+              Simpan Password &amp; Masuk
             </Button>
           </form>
         )}

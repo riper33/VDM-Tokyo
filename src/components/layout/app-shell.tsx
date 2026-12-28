@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { ExchangeRateBadge } from "@/components/layout/exchange-rate-badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -254,6 +255,7 @@ export function AppShell({ children, user }: AppShellProps) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <ExchangeRateBadge />
             <span className="hidden rounded-full bg-electric-50 px-3 py-1 text-xs font-medium text-electric-700 md:inline-flex">
               {user.roleName ?? "Pending Role"}
             </span>

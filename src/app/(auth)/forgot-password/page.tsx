@@ -30,7 +30,7 @@ export default function ForgotPasswordPage() {
     setLoading(true);
     try {
       const supabase = createClient();
-      const redirectTo = `${window.location.origin}/set-password`;
+      const redirectTo = `${window.location.origin}/auth/callback?next=/set-password`;
       const { error } = await supabase.auth.resetPasswordForEmail(
         email.trim().toLowerCase(),
         { redirectTo }

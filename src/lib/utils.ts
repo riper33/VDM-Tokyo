@@ -5,6 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function formatCurrencyJPY(amount: number | string | null | undefined): string {
+  const num = Number(amount ?? 0);
+  if (Number.isNaN(num)) return "¥0";
+  return new Intl.NumberFormat("ja-JP", {
+    style: "currency",
+    currency: "JPY",
+    maximumFractionDigits: 0,
+  }).format(num);
+}
+
 export function formatCurrencyIDR(amount: number | string | null | undefined): string {
   const num = Number(amount ?? 0);
   if (Number.isNaN(num)) return "Rp0";

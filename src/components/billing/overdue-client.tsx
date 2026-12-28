@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, MessageSquare, ExternalLink } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrencyIDR, buildWhatsAppUrl } from "@/lib/utils";
+import { formatCurrencyJPY, buildWhatsAppUrl } from "@/lib/utils";
 
 export interface OverdueRow {
   invoice_id: string | null;
@@ -38,7 +38,7 @@ function buildQuickWaUrl(row: OverdueRow): string | null {
   const name = row.customer_name || "Pelanggan";
   const pkg = row.package_name || "layanan internet";
   const days = Number(row.days_overdue ?? 0);
-  const amount = row.balance_due ? ` sebesar ${formatCurrencyIDR(row.balance_due)}` : "";
+  const amount = row.balance_due ? ` sebesar ${formatCurrencyJPY(row.balance_due)}` : "";
   const msg = `Yth. ${name},\n\nKami dari VDM-Tokyo mengingatkan bahwa tagihan paket *${pkg}*${amount} telah melewati jatuh tempo (${days} hari).\n\nMohon segera melakukan pembayaran agar layanan tetap aktif. Terima kasih.\n\nVDM-Tokyo Customer Service`;
   return buildWhatsAppUrl(row.whatsapp_number, msg);
 }
@@ -84,7 +84,7 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
           <p className="text-sm text-slate-500">
             Pelanggan yang melewati tanggal jatuh tempo (total tunggakan:{" "}
             <strong className="text-red-700">
-              {formatCurrencyIDR(totalBalance)}
+              {formatCurrencyJPY(totalBalance)}
             </strong>
             ).
           </p>
@@ -172,7 +172,7 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
                       <td className="py-3 pr-4 text-slate-600">{r.whatsapp_number}</td>
                       <td className="py-3 pr-4 text-slate-600">{r.package_name ?? "—"}</td>
                       <td className="py-3 pr-4 font-semibold text-red-700">
-                        {r.balance_due ? formatCurrencyIDR(r.balance_due) : "—"}
+                        {r.balance_due ? formatCurrencyJPY(r.balance_due) : "—"}
                       </td>
                       <td className="py-3 pr-4 text-slate-600">{r.due_date ?? "—"}</td>
                       <td className="py-3 pr-4">

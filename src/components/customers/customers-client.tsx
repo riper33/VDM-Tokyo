@@ -692,7 +692,7 @@ export function CustomersClient({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Harga Bulanan (IDR) *</Label>
+                <Label>Harga Bulanan (JPY / ¥) *</Label>
                 <Input
                   type="number"
                   min={0}
