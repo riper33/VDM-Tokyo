@@ -20,7 +20,7 @@ const PaymentStatusEnum = z.enum([
 export const SheetCustomerSchema = z.object({
   customer_code: z.string().min(1, "customer_code wajib diisi"),
   full_name: z.string().min(1, "full_name wajib diisi"),
-  whatsapp_number: z.string().min(3, "whatsapp_number tidak valid"),
+  whatsapp_number: z.string().min(1, "whatsapp_number wajib diisi"),
   installation_address: z.string().min(1, "installation_address wajib diisi"),
   area_zone: z.string().nullable(),
   package_name: z.string().nullable(),
@@ -178,11 +178,14 @@ export function mapRawObjectToCustomer(
     "no_wa",
     "whatsapp",
     "phone",
+    "partner",
   ]);
   const cleanedPhone = phoneRaw
     ? phoneRaw.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0\s\u2010-\u2015]/g, "")
-    : "—";
+    : "-";
 
+  const email = getValue(raw, ["email"]);
+  const msnNumber = getValue(raw, ["nomor_msn", "msn"]);
   const trackingNumber = getValue(raw, ["tracking_number", "resi", "no_resi"]);
   const deliveryStatus = getValue(raw, ["status_pengiriman"]);
 
@@ -222,6 +225,8 @@ export function mapRawObjectToCustomer(
 
   const extraNotes = [
     sheetTab ? `Sheet: ${sheetTab}` : null,
+    email ? `Email: ${email}` : null,
+    msnNumber ? `MSN: ${msnNumber}` : null,
     trackingNumber ? `Tracking: ${trackingNumber}` : null,
     deliveryStatus ? `Pengiriman: ${deliveryStatus}` : null,
     getValue(raw, ["notes", "catatan_tambahan", "catatan"]) || null,
