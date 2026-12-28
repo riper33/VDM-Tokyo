@@ -3,6 +3,32 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getPublicSupabaseEnv } from "@/lib/env";
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  const isAuthPage = pathname.startsWith("/login");
+  const isPublicApi =
+    pathname.startsWith("/api/cron/") || pathname.startsWith("/api/webhooks/");
+
+  // Skip remote auth verification for public webhook/cron endpoints
+  if (isPublicApi) {
+    return NextResponse.next({ request });
+  }
+
+  // Fast-path: if visiting /login with no Supabase auth cookie, skip remote round-trip
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
+
+  if (!hasAuthCookie && isAuthPage) {
+    return NextResponse.next({ request });
+  }
+
+  if (!hasAuthCookie && !pathname.startsWith("/api/")) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = "/login";
+    redirectUrl.searchParams.set("next", pathname);
+    return NextResponse.redirect(redirectUrl);
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const { url, publishableKey } = getPublicSupabaseEnv();
@@ -28,12 +54,7 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isAuthPage = pathname.startsWith("/login");
-  const isPublicApi =
-    pathname.startsWith("/api/cron/") || pathname.startsWith("/api/webhooks/");
-
-  if (!user && !isAuthPage && !isPublicApi && !pathname.startsWith("/api/")) {
+  if (!user && !isAuthPage && !pathname.startsWith("/api/")) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";
     redirectUrl.searchParams.set("next", pathname);

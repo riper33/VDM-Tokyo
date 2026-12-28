@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -109,6 +109,7 @@ export function CustomersClient({
   canWrite,
 }: CustomersClientProps) {
   const router = useRouter();
+  const [isPending, startTransition] = useTransition();
   const [customers, setCustomers] = useState<CustomerRow[]>(initialCustomers);
   const [search, setSearch] = useState(initialFilters.q);
   const [statusFilter, setStatusFilter] = useState(initialFilters.status);
@@ -149,7 +150,9 @@ export function CustomersClient({
     if (aVal) params.set("area", aVal);
     if (pkgVal) params.set("pkg", pkgVal);
     const qs = params.toString();
-    router.push(qs ? `/customers?${qs}` : "/customers");
+    startTransition(() => {
+      router.push(qs ? `/customers?${qs}` : "/customers");
+    });
   }
 
   function handleSearchSubmit(e: FormEvent) {
@@ -163,7 +166,9 @@ export function CustomersClient({
     setPaymentFilter("");
     setAreaFilter("");
     setPackageFilter("");
-    router.push("/customers");
+    startTransition(() => {
+      router.push("/customers");
+    });
   }
 
   const filtered = customers;
@@ -418,11 +423,17 @@ export function CustomersClient({
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
+            {isPending && (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-electric-600">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Memuat...
+              </span>
+            )}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={currentPage <= 1}
+              disabled={currentPage <= 1 || isPending}
               onClick={() => navigateWithFilters({ page: currentPage - 1 })}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -443,7 +454,9 @@ export function CustomersClient({
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent
+          className={`overflow-x-auto transition-opacity ${isPending ? "opacity-60" : "opacity-100"}`}
+        >
           {filtered.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
               Tidak ada pelanggan yang cocok dengan filter / kata kunci tersebut.

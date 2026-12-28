@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -23,6 +23,7 @@ import {
   X,
   LogOut,
   Wifi,
+  Loader2,
 } from "lucide-react";
 import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -62,6 +63,11 @@ export function AppShell({ children, user }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
     if (!item.permission) return true;
@@ -101,21 +107,32 @@ export function AppShell({ children, user }: AppShellProps) {
                 item.href === "/"
                   ? pathname === "/"
                   : pathname.startsWith(item.href);
+              const isPending = pendingHref === item.href && !active;
 
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  onClick={onSelect}
+                  onClick={() => {
+                    if (!active) setPendingHref(item.href);
+                    onSelect?.();
+                  }}
                   className={cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    "flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                     active
                       ? "bg-electric-500 text-white shadow-sm"
-                      : "text-slate-300 hover:bg-navy-800 hover:text-white"
+                      : isPending
+                        ? "bg-navy-800 text-white"
+                        : "text-slate-300 hover:bg-navy-800 hover:text-white"
                   )}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="flex items-center gap-3 truncate">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {isPending && (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-electric-200" />
+                  )}
                 </Link>
               );
             })}

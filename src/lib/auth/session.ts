@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 
 export interface SessionContext {
@@ -9,7 +10,7 @@ export interface SessionContext {
   permissions: string[];
 }
 
-export async function getSessionContext(): Promise<SessionContext | null> {
+export const getSessionContext = cache(async (): Promise<SessionContext | null> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -73,7 +74,7 @@ export async function getSessionContext(): Promise<SessionContext | null> {
     roleName: role?.name ?? null,
     permissions,
   };
-}
+});
 
 export function hasPermission(
   session: SessionContext | null,
