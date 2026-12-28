@@ -2,10 +2,11 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import { AlertTriangle, MessageSquare, ExternalLink } from "lucide-react";
+import { AlertTriangle, MessageSquare, ExternalLink, Search } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrencyJPY, buildWhatsAppUrl } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
+import { formatCurrencyJPY, buildWhatsAppUrl, splitCustomerCode } from "@/lib/utils";
 
 export interface OverdueRow {
   invoice_id: string | null;
@@ -45,18 +46,26 @@ function buildQuickWaUrl(row: OverdueRow): string | null {
 
 export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
   const [bucket, setBucket] = useState<BucketKey>("ALL");
+  const [search, setSearch] = useState("");
 
   const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       const days = Number(r.days_overdue ?? 0);
-      if (bucket === "1_7") return days >= 1 && days <= 7;
-      if (bucket === "8_14") return days >= 8 && days <= 14;
-      if (bucket === "15_30") return days >= 15 && days <= 30;
-      if (bucket === "31_60") return days >= 31 && days <= 60;
-      if (bucket === "GT_60") return days > 60;
-      return true;
+      if (bucket === "1_7" && !(days >= 1 && days <= 7)) return false;
+      if (bucket === "8_14" && !(days >= 8 && days <= 14)) return false;
+      if (bucket === "15_30" && !(days >= 15 && days <= 30)) return false;
+      if (bucket === "31_60" && !(days >= 31 && days <= 60)) return false;
+      if (bucket === "GT_60" && !(days > 60)) return false;
+      if (!q) return true;
+      return (
+        (r.customer_code ?? "").toLowerCase().includes(q) ||
+        (r.customer_name ?? "").toLowerCase().includes(q) ||
+        (r.whatsapp_number ?? "").toLowerCase().includes(q) ||
+        (r.package_name ?? "").toLowerCase().includes(q)
+      );
     });
-  }, [rows, bucket]);
+  }, [rows, bucket, search]);
 
   const counts = useMemo(() => {
     const c = { ALL: rows.length, "1_7": 0, "8_14": 0, "15_30": 0, "31_60": 0, GT_60: 0 };
@@ -98,22 +107,33 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
         </Link>
       </div>
 
-      {/* Bucket filter buttons */}
-      <div className="flex flex-wrap gap-2">
-        {BUCKETS.map((b) => (
-          <button
-            key={b.key}
-            type="button"
-            onClick={() => setBucket(b.key)}
-            className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
-              bucket === b.key
-                ? "bg-electric-500 text-white shadow-sm"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {b.label} ({counts[b.key]})
-          </button>
-        ))}
+      {/* Bucket filter buttons + search */}
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div className="flex flex-wrap gap-2">
+          {BUCKETS.map((b) => (
+            <button
+              key={b.key}
+              type="button"
+              onClick={() => setBucket(b.key)}
+              className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
+                bucket === b.key
+                  ? "bg-electric-500 text-white shadow-sm"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {b.label} ({counts[b.key]})
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full md:w-72">
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+          <Input
+            placeholder="Cari ID, REISSUE/CCS, nama, WA..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="bg-white pl-9"
+          />
+        </div>
       </div>
 
       <Card>
@@ -151,22 +171,32 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
                 {filtered.map((r, idx) => {
                   const days = Number(r.days_overdue ?? 0);
                   const waUrl = buildQuickWaUrl(r);
+                  const { baseId, tag } = splitCustomerCode(r.customer_code);
                   return (
                     <tr
                       key={r.invoice_id || `${r.customer_id}-${idx}`}
                       className="hover:bg-slate-50"
                     >
-                      <td className="py-3 pr-4 font-mono text-[11px] font-semibold text-navy-900">
-                        {r.customer_id ? (
-                          <Link
-                            href={`/customers/${r.customer_id}`}
-                            className="text-electric-700 hover:underline"
-                          >
-                            {r.customer_code}
-                          </Link>
-                        ) : (
-                          r.customer_code
-                        )}
+                      <td className="py-3 pr-4">
+                        <div className="flex flex-col items-start gap-1">
+                          {r.customer_id ? (
+                            <Link
+                              href={`/customers/${r.customer_id}`}
+                              className="font-mono text-[11px] font-semibold text-electric-700 hover:underline"
+                            >
+                              {baseId}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-[11px] font-semibold text-navy-900">
+                              {baseId}
+                            </span>
+                          )}
+                          {tag && (
+                            <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-800">
+                              {tag}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pr-4 font-medium">{r.customer_name}</td>
                       <td className="py-3 pr-4 text-slate-600">{r.whatsapp_number}</td>

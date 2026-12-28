@@ -144,8 +144,8 @@ export function AppShell({ children, user }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen bg-[#F3F5F9]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:flex">
+      {/* Desktop Sidebar — sticky viewport height so scrolling content never stretches sidebar */}
+      <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4">
           <img
             src="/logo.jpg"

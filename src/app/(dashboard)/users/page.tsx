@@ -43,6 +43,7 @@ export default async function UsersPage() {
       initialProfiles={normalizedProfiles}
       roles={roles ?? []}
       currentUserId={session.userId}
+      currentRoleCode={session.roleCode}
     />
   );
 }

@@ -25,6 +25,7 @@ import {
   buildWhatsAppUrl,
   BILLING_CYCLE_PRESETS,
   extractBillingCycle,
+  splitCustomerCode,
 } from "@/lib/utils";
 import type { Database } from "@/types/database";
 
@@ -503,10 +504,20 @@ export function CustomersClient({
                   const email = extractEmail(c.notes);
                   const ship = extractShipment(c.notes);
                   const waHref = toWaHref(c.whatsapp_number);
+                  const { baseId, tag } = splitCustomerCode(c.customer_code);
                   return (
                   <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="py-3 pr-4 font-mono text-[11px] font-semibold text-navy-900">
-                      {c.customer_code}
+                    <td className="py-3 pr-4">
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="font-mono text-[11px] font-semibold text-navy-900">
+                          {baseId}
+                        </span>
+                        {tag && (
+                          <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-800">
+                            {tag}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 pr-4">
                       <p className="font-medium text-slate-900">{c.full_name}</p>

@@ -125,3 +125,20 @@ export function extractBillingCycle(notes: string | null | undefined): string | 
   const m = notes.match(/Siklus:\s*([0-9]{1,2}\s*[-–]\s*[0-9]{1,2})/i);
   return m ? m[1].replace(/\s+/g, "") : null;
 }
+
+/**
+ * Splits "2082715404036 (REISSUE)" into { baseId: "2082715404036", tag: "REISSUE" }.
+ * Leaves plain IDs unchanged with tag: null.
+ */
+export function splitCustomerCode(code: string | null | undefined): {
+  baseId: string;
+  tag: string | null;
+} {
+  const raw = (code ?? "").trim();
+  const match = raw.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  if (!match) return { baseId: raw || "—", tag: null };
+  return {
+    baseId: match[1].trim() || raw,
+    tag: match[2].trim() || null,
+  };
+}

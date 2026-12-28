@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { UserPlus, Mail, X, Loader2 } from "lucide-react";
+import { UserPlus, Mail, X, Loader2, Trash2, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -34,11 +34,14 @@ export function UsersClient({
   initialProfiles,
   roles,
   currentUserId,
+  currentRoleCode,
 }: {
   initialProfiles: ProfileItem[];
   roles: RoleItem[];
   currentUserId: string;
+  currentRoleCode: string | null;
 }) {
+  const isSuperAdmin = currentRoleCode === "SUPER_ADMIN";
   const [profiles, setProfiles] = useState<ProfileItem[]>(initialProfiles);
   const [modalOpen, setModalOpen] = useState(false);
   const [fullName, setFullName] = useState("");
@@ -125,6 +128,29 @@ export function UsersClient({
     }
   }
 
+  async function handleDeleteUser(p: ProfileItem) {
+    const confirmed = window.confirm(
+      `Hapus permanen akun "${p.full_name}" (${p.email})?\n\nTindakan ini tidak dapat dibatalkan dan akan tercatat di Audit Logs.`
+    );
+    if (!confirmed) return;
+
+    setUpdatingId(p.id);
+    try {
+      const res = await fetch(`/api/users/${p.id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Gagal menghapus akun pengguna.");
+        return;
+      }
+      setProfiles((prev) => prev.filter((item) => item.id !== p.id));
+      toast.success(json.message || `Akun ${p.email} berhasil dihapus.`);
+    } catch {
+      toast.error("Terjadi kesalahan koneksi.");
+    } finally {
+      setUpdatingId(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -141,6 +167,17 @@ export function UsersClient({
           <UserPlus className="h-4 w-4" />
           Tambah & Undang Pengguna
         </Button>
+      </div>
+
+      {/* Delete Permission Policy Banner */}
+      <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <p>
+          <strong>Aturan Keamanan Hapus Pengguna:</strong> Hanya{" "}
+          <strong>Super Admin</strong> yang dapat menghapus akun secara permanen.
+          Akun sendiri dan sesama <strong>Super Admin</strong> dilindungi dari
+          penghapusan tidak sengaja (semua aktivitas tercatat di Audit Logs).
+        </p>
       </div>
 
       {/* Role Cards */}
@@ -224,21 +261,37 @@ export function UsersClient({
                       </td>
                       <td className="py-3 text-right">
                         {!isSelf && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={updatingId === p.id}
-                            onClick={() => handleToggleActive(p)}
-                          >
-                            {updatingId === p.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : p.is_active ? (
-                              "Nonaktifkan"
-                            ) : (
-                              "Aktifkan"
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={updatingId === p.id}
+                              onClick={() => handleToggleActive(p)}
+                            >
+                              {updatingId === p.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : p.is_active ? (
+                                "Nonaktifkan"
+                              ) : (
+                                "Aktifkan"
+                              )}
+                            </Button>
+                            {isSuperAdmin && p.roles?.code !== "SUPER_ADMIN" && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={updatingId === p.id}
+                                onClick={() => handleDeleteUser(p)}
+                                className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                                title="Hapus permanen (khusus Super Admin)"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Hapus
+                              </Button>
                             )}
-                          </Button>
+                          </div>
                         )}
                       </td>
                     </tr>
