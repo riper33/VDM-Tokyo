@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import { AlertTriangle, MessageSquare } from "lucide-react";
+import { AlertTriangle, MessageSquare, ExternalLink } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrencyIDR } from "@/lib/utils";
@@ -23,15 +23,28 @@ export interface OverdueRow {
   whatsapp_opt_out?: boolean | null;
 }
 
-type BucketKey = "ALL" | "1_7" | "8_14" | "15_30" | "GT_30";
+type BucketKey = "ALL" | "1_7" | "8_14" | "15_30" | "31_60" | "GT_60";
 
 const BUCKETS: { key: BucketKey; label: string }[] = [
   { key: "ALL", label: "Semua" },
   { key: "1_7", label: "1–7 Hari" },
   { key: "8_14", label: "8–14 Hari" },
   { key: "15_30", label: "15–30 Hari" },
-  { key: "GT_30", label: "> 30 Hari" },
+  { key: "31_60", label: "31–60 Hari" },
+  { key: "GT_60", label: "> 60 Hari" },
 ];
+
+function buildQuickWaUrl(row: OverdueRow): string | null {
+  const digits = (row.whatsapp_number ?? "").replace(/[^\d]/g, "");
+  if (digits.length < 7) return null;
+  const phone = digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+  const name = row.customer_name || "Pelanggan";
+  const pkg = row.package_name || "layanan internet";
+  const days = Number(row.days_overdue ?? 0);
+  const amount = row.balance_due ? ` sebesar ${formatCurrencyIDR(row.balance_due)}` : "";
+  const msg = `Yth. ${name},\n\nKami dari VDM-Tokyo mengingatkan bahwa tagihan paket *${pkg}*${amount} telah melewati jatuh tempo (${days} hari).\n\nMohon segera melakukan pembayaran agar layanan tetap aktif. Terima kasih.\n\nVDM-Tokyo Customer Service`;
+  return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+}
 
 export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
   const [bucket, setBucket] = useState<BucketKey>("ALL");
@@ -42,10 +55,24 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
       if (bucket === "1_7") return days >= 1 && days <= 7;
       if (bucket === "8_14") return days >= 8 && days <= 14;
       if (bucket === "15_30") return days >= 15 && days <= 30;
-      if (bucket === "GT_30") return days > 30;
+      if (bucket === "31_60") return days >= 31 && days <= 60;
+      if (bucket === "GT_60") return days > 60;
       return true;
     });
   }, [rows, bucket]);
+
+  const counts = useMemo(() => {
+    const c = { ALL: rows.length, "1_7": 0, "8_14": 0, "15_30": 0, "31_60": 0, GT_60: 0 };
+    rows.forEach((r) => {
+      const days = Number(r.days_overdue ?? 0);
+      if (days >= 1 && days <= 7) c["1_7"] += 1;
+      else if (days >= 8 && days <= 14) c["8_14"] += 1;
+      else if (days >= 15 && days <= 30) c["15_30"] += 1;
+      else if (days >= 31 && days <= 60) c["31_60"] += 1;
+      else if (days > 60) c.GT_60 += 1;
+    });
+    return c;
+  }, [rows]);
 
   const totalBalance = useMemo(
     () => filtered.reduce((sum, r) => sum + Number(r.balance_due ?? 0), 0),
@@ -67,10 +94,10 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
         </div>
         <Link
           href="/whatsapp"
-          className="inline-flex items-center gap-2 rounded-lg bg-navy-900 px-4 py-2 text-xs font-medium text-white hover:bg-navy-800"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
         >
           <MessageSquare className="h-4 w-4" />
-          WhatsApp Center (Phase 3)
+          Kirim WA Sekaligus (WhatsApp Center)
         </Link>
       </div>
 
@@ -87,7 +114,7 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {b.label}
+            {b.label} ({counts[b.key]})
           </button>
         ))}
       </div>
@@ -99,7 +126,8 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
             Daftar Keterlambatan ({filtered.length})
           </CardTitle>
           <CardDescription>
-            Data dihitung real-time dari view <code>v_overdue_invoices</code>.
+            Menampilkan invoice overdue &amp; pelanggan UNPAID melewati jatuh tempo
+            (termasuk kategori <strong>&gt; 60 hari</strong>).
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
@@ -108,7 +136,7 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
               Tidak ada pelanggan yang terlambat membayar pada kategori ini.
             </p>
           ) : (
-            <table className="w-full min-w-[920px] text-left text-xs">
+            <table className="w-full min-w-[980px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
                   <th className="py-2.5 pr-4 font-medium">Customer ID</th>
@@ -119,31 +147,47 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
                   <th className="py-2.5 pr-4 font-medium">Jatuh Tempo</th>
                   <th className="py-2.5 pr-4 font-medium">Terlambat</th>
                   <th className="py-2.5 pr-4 font-medium">Status Bayar</th>
-                  <th className="py-2.5 font-medium">Notifikasi WA</th>
+                  <th className="py-2.5 text-right font-medium">Aksi WA</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((r) => {
+                {filtered.map((r, idx) => {
                   const days = Number(r.days_overdue ?? 0);
+                  const waUrl = buildQuickWaUrl(r);
                   return (
-                    <tr key={r.invoice_id} className="hover:bg-slate-50">
-                      <td className="py-3 pr-4 font-semibold text-navy-900">
-                        <Link
-                          href={`/customers/${r.customer_id}`}
-                          className="hover:underline text-electric-700"
-                        >
-                          {r.customer_code}
-                        </Link>
+                    <tr
+                      key={r.invoice_id || `${r.customer_id}-${idx}`}
+                      className="hover:bg-slate-50"
+                    >
+                      <td className="py-3 pr-4 font-mono text-[11px] font-semibold text-navy-900">
+                        {r.customer_id ? (
+                          <Link
+                            href={`/customers/${r.customer_id}`}
+                            className="text-electric-700 hover:underline"
+                          >
+                            {r.customer_code}
+                          </Link>
+                        ) : (
+                          r.customer_code
+                        )}
                       </td>
                       <td className="py-3 pr-4 font-medium">{r.customer_name}</td>
                       <td className="py-3 pr-4 text-slate-600">{r.whatsapp_number}</td>
                       <td className="py-3 pr-4 text-slate-600">{r.package_name ?? "—"}</td>
                       <td className="py-3 pr-4 font-semibold text-red-700">
-                        {formatCurrencyIDR(r.balance_due)}
+                        {r.balance_due ? formatCurrencyIDR(r.balance_due) : "—"}
                       </td>
-                      <td className="py-3 pr-4 text-slate-600">{r.due_date}</td>
+                      <td className="py-3 pr-4 text-slate-600">{r.due_date ?? "—"}</td>
                       <td className="py-3 pr-4">
-                        <Badge variant={days > 14 ? "danger" : "warning"}>
+                        <Badge
+                          variant={
+                            days > 60
+                              ? "danger"
+                              : days > 14
+                                ? "danger"
+                                : "warning"
+                          }
+                        >
                           {days} hari
                         </Badge>
                       </td>
@@ -152,10 +196,20 @@ export function OverdueClient({ rows }: { rows: OverdueRow[] }) {
                           {r.customer_payment_status ?? "OVERDUE"}
                         </Badge>
                       </td>
-                      <td className="py-3">
-                        <Badge variant="default">
-                          {r.last_notification_status ?? "BELUM DIKIRIM"}
-                        </Badge>
+                      <td className="py-3 text-right">
+                        {waUrl ? (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                          >
+                            Tagih via WA
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">No WA</span>
+                        )}
                       </td>
                     </tr>
                   );

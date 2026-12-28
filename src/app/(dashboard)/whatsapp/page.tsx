@@ -1,13 +1,15 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
-import { getWhatsAppEnv } from "@/lib/whatsapp/cloud-api";
-import { WhatsAppCenterClient } from "@/components/whatsapp/whatsapp-center-client";
-import type { OverdueRow } from "@/components/billing/overdue-client";
+import { WhatsAppQuickClient, type WaCustomerItem } from "@/components/whatsapp/whatsapp-quick-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function WhatsAppPage() {
+export default async function WhatsAppPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ area?: string; pkg?: string }>;
+}) {
   const session = await getSessionContext();
   if (!session) redirect("/login");
   if (!hasPermission(session, "whatsapp.read")) {
@@ -19,38 +21,77 @@ export default async function WhatsAppPage() {
     );
   }
 
+  const sp = await searchParams;
+  const area = (sp.area ?? "").trim();
+  const pkg = (sp.pkg ?? "").trim();
+
   const supabase = await createClient();
-  const [overdueRes, templatesRes, rulesRes, messagesRes] = await Promise.all([
-    supabase
-      .from("v_overdue_invoices")
-      .select("*")
-      .order("days_overdue", { ascending: false })
-      .limit(100),
-    supabase
-      .from("whatsapp_templates")
-      .select("*")
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("whatsapp_automation_rules")
-      .select("*")
-      .order("days_offset", { ascending: true }),
-    supabase
-      .from("whatsapp_messages")
-      .select(
-        "id, recipient_phone, trigger_type, provider_message_id, delivery_status, error_message, created_at"
-      )
-      .order("created_at", { ascending: false })
-      .limit(50),
-  ]);
+
+  let custQuery = supabase
+    .from("customers")
+    .select(
+      "id, customer_code, full_name, whatsapp_number, package_name, area_zone, installation_date, billing_due_day, payment_status, monthly_price, whatsapp_opt_out",
+      { count: "exact" }
+    )
+    .is("deleted_at", null)
+    .eq("customer_status", "ACTIVE")
+    .in("payment_status", ["UNPAID", "OVERDUE"]);
+
+  if (area) custQuery = custQuery.eq("area_zone", area);
+  if (pkg) custQuery = custQuery.eq("package_name", pkg);
+
+  const [{ data: customers, count }, { data: areaRows }, { data: pkgRows }] =
+    await Promise.all([
+      custQuery
+        .order("installation_date", { ascending: false, nullsFirst: false })
+        .limit(200),
+      supabase
+        .from("v_customer_area_options" as never)
+        .select("area_zone")
+        .limit(40),
+      supabase
+        .from("v_package_distribution" as never)
+        .select("package_name")
+        .limit(30),
+    ]);
+
+  const today = Date.now();
+  const items: WaCustomerItem[] = (customers ?? []).map((c) => {
+    const dt = c.installation_date ? new Date(c.installation_date) : null;
+    const daysSinceOrder = dt
+      ? Math.max(0, Math.floor((today - dt.getTime()) / 86_400_000))
+      : 0;
+    return {
+      id: c.id,
+      customer_code: c.customer_code,
+      full_name: c.full_name,
+      whatsapp_number: c.whatsapp_number,
+      package_name: c.package_name,
+      area_zone: c.area_zone,
+      installation_date: c.installation_date,
+      billing_due_day: c.billing_due_day,
+      payment_status: c.payment_status,
+      monthly_price: Number(c.monthly_price ?? 0),
+      days_overdue: daysSinceOrder,
+      whatsapp_opt_out: Boolean(c.whatsapp_opt_out),
+    };
+  });
+
+  const areaOptions = ((areaRows ?? []) as unknown as { area_zone: string }[]).map(
+    (r) => r.area_zone
+  );
+  const packageOptions = ((pkgRows ?? []) as unknown as { package_name: string }[])
+    .map((r) => r.package_name)
+    .filter((p) => p && p !== "Lainnya");
 
   return (
-    <WhatsAppCenterClient
-      isConfigured={getWhatsAppEnv().isConfigured}
-      overdueRows={(overdueRes.data ?? []) as OverdueRow[]}
-      templates={templatesRes.data ?? []}
-      rules={rulesRes.data ?? []}
-      messages={messagesRes.data ?? []}
-      canSend={hasPermission(session, "whatsapp.send")}
+    <WhatsAppQuickClient
+      items={items}
+      totalUnpaidCount={count ?? items.length}
+      areaOptions={areaOptions}
+      packageOptions={packageOptions}
+      initialArea={area}
+      initialPkg={pkg}
     />
   );
 }
