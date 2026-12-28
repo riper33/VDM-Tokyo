@@ -194,7 +194,7 @@ export async function runCustomerSync(options: {
             source_name: sourceName,
             external_record_id: mapped.externalId,
             source_row_number: row.rowNumber,
-            raw_payload: raw as Json,
+            raw_payload: raw as NonNullable<Json>,
             error_message: mapped.error,
             status: "PENDING",
           });
@@ -239,7 +239,7 @@ export async function runCustomerSync(options: {
             source_name: sourceName,
             external_record_id: mapped.data.customer_code,
             source_row_number: row.rowNumber,
-            raw_payload: raw as Json,
+            raw_payload: raw as NonNullable<Json>,
             error_message: upsertErr.message,
             status: "PENDING",
           });

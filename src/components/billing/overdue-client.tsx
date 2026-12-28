@@ -20,6 +20,7 @@ export interface OverdueRow {
   days_overdue: number | null;
   customer_payment_status: string | null;
   last_notification_status: string | null;
+  whatsapp_opt_out?: boolean | null;
 }
 
 type BucketKey = "ALL" | "1_7" | "8_14" | "15_30" | "GT_30";
