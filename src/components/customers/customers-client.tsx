@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useMemo, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Plus,
   Search,
@@ -11,13 +12,15 @@ import {
   Archive,
   X,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { formatCurrencyIDR } from "@/lib/utils";
 import type { Database } from "@/types/database";
 
 type CustomerRow = Database["public"]["Tables"]["customers"]["Row"];
@@ -32,9 +35,41 @@ type TechnicianRow = Pick<
 
 interface CustomersClientProps {
   initialCustomers: CustomerRow[];
+  totalCount: number;
+  currentPage: number;
+  pageSize: number;
+  initialFilters: {
+    q: string;
+    status: string;
+    payment: string;
+    area: string;
+    pkg: string;
+  };
+  areaOptions: string[];
+  packageOptions: string[];
   packages: PackageRow[];
   technicians: TechnicianRow[];
   canWrite: boolean;
+}
+
+function extractEmail(notes: string | null): string | null {
+  if (!notes) return null;
+  const m = notes.match(/Email:\s*([^|\s]+)/i);
+  return m ? m[1] : null;
+}
+
+function extractShipment(notes: string | null): string | null {
+  if (!notes) return null;
+  const m = notes.match(/Pengiriman:\s*([^|]+)/i);
+  return m ? m[1].trim() : null;
+}
+
+function toWaHref(raw: string): string | null {
+  const digits = raw.replace(/[^\d]/g, "");
+  if (digits.length < 7) return null;
+  // Normalize Japan local numbers (leading 7/8/9 without country code) or Indonesia 08...
+  if (digits.startsWith("0")) return `https://wa.me/62${digits.slice(1)}`;
+  return `https://wa.me/${digits}`;
 }
 
 const EMPTY_FORM = {
@@ -63,54 +98,75 @@ const EMPTY_FORM = {
 
 export function CustomersClient({
   initialCustomers,
+  totalCount,
+  currentPage,
+  pageSize,
+  initialFilters,
+  areaOptions,
+  packageOptions,
   packages,
   technicians,
   canWrite,
 }: CustomersClientProps) {
+  const router = useRouter();
   const [customers, setCustomers] = useState<CustomerRow[]>(initialCustomers);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [areaFilter, setAreaFilter] = useState("");
-  const [packageFilter, setPackageFilter] = useState("");
+  const [search, setSearch] = useState(initialFilters.q);
+  const [statusFilter, setStatusFilter] = useState(initialFilters.status);
+  const [paymentFilter, setPaymentFilter] = useState(initialFilters.payment);
+  const [areaFilter, setAreaFilter] = useState(initialFilters.area);
+  const [packageFilter, setPackageFilter] = useState(initialFilters.pkg);
+
+  useEffect(() => {
+    setCustomers(initialCustomers);
+  }, [initialCustomers]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
 
-  const areaOptions = useMemo(() => {
-    const set = new Set<string>();
-    customers.forEach((c) => {
-      if (c.area_zone) set.add(c.area_zone);
-    });
-    return Array.from(set).sort();
-  }, [customers]);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
-  const packageOptions = useMemo(() => {
-    const set = new Set<string>();
-    customers.forEach((c) => {
-      if (c.package_name) set.add(c.package_name);
-    });
-    packages.forEach((p) => set.add(p.name));
-    return Array.from(set).sort();
-  }, [customers, packages]);
+  function navigateWithFilters(next: {
+    page?: number;
+    q?: string;
+    status?: string;
+    payment?: string;
+    area?: string;
+    pkg?: string;
+  }) {
+    const params = new URLSearchParams();
+    const p = next.page ?? 1;
+    const qVal = (next.q ?? search).trim();
+    const sVal = next.status ?? statusFilter;
+    const payVal = next.payment ?? paymentFilter;
+    const aVal = next.area ?? areaFilter;
+    const pkgVal = next.pkg ?? packageFilter;
+    if (p > 1) params.set("page", String(p));
+    if (qVal) params.set("q", qVal);
+    if (sVal) params.set("status", sVal);
+    if (payVal) params.set("payment", payVal);
+    if (aVal) params.set("area", aVal);
+    if (pkgVal) params.set("pkg", pkgVal);
+    const qs = params.toString();
+    router.push(qs ? `/customers?${qs}` : "/customers");
+  }
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return customers.filter((c) => {
-      if (statusFilter && c.customer_status !== statusFilter) return false;
-      if (areaFilter && c.area_zone !== areaFilter) return false;
-      if (packageFilter && c.package_name !== packageFilter) return false;
-      if (!q) return true;
-      return (
-        c.customer_code.toLowerCase().includes(q) ||
-        c.full_name.toLowerCase().includes(q) ||
-        c.whatsapp_number.toLowerCase().includes(q) ||
-        (c.odp_odc_code ?? "").toLowerCase().includes(q) ||
-        (c.installation_address ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [customers, search, statusFilter, areaFilter, packageFilter]);
+  function handleSearchSubmit(e: FormEvent) {
+    e.preventDefault();
+    navigateWithFilters({ page: 1, q: search });
+  }
+
+  function resetFilters() {
+    setSearch("");
+    setStatusFilter("");
+    setPaymentFilter("");
+    setAreaFilter("");
+    setPackageFilter("");
+    router.push("/customers");
+  }
+
+  const filtered = customers;
 
   function openCreate() {
     setEditingId(null);
@@ -243,8 +299,11 @@ export function CustomersClient({
             Customer Management
           </h2>
           <p className="text-sm text-slate-500">
-            Kelola pelanggan VDM-Tokyo ({filtered.length} dari{" "}
-            {customers.length} ditampilkan).
+            Total{" "}
+            <span className="font-semibold text-navy-900">
+              {new Intl.NumberFormat("id-ID").format(totalCount)}
+            </span>{" "}
+            pelanggan · Halaman {currentPage} dari {totalPages}.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -263,106 +322,197 @@ export function CustomersClient({
 
       {/* Filters */}
       <Card>
-        <CardContent className="grid gap-3 p-4 md:grid-cols-4">
-          <div className="relative md:col-span-1">
-            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-            <Input
-              placeholder="Cari ID, nama, WA, ODP..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+        <CardContent className="p-4">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="grid gap-3 md:grid-cols-6"
           >
-            <option value="">Semua Status</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="INACTIVE">INACTIVE</option>
-            <option value="SUSPENDED">SUSPENDED</option>
-            <option value="PENDING_INSTALL">PENDING_INSTALL</option>
-          </select>
-          <select
-            value={packageFilter}
-            onChange={(e) => setPackageFilter(e.target.value)}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
-          >
-            <option value="">Semua Paket</option>
-            {packageOptions.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <select
-            value={areaFilter}
-            onChange={(e) => setAreaFilter(e.target.value)}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
-          >
-            <option value="">Semua Wilayah</option>
-            {areaOptions.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
+            <div className="relative md:col-span-2">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Cari SMARTPIT, nama, email, WA, resi... (Enter)"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                navigateWithFilters({ page: 1, status: e.target.value });
+              }}
+              className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+            >
+              <option value="">Semua Status</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="INACTIVE">INACTIVE</option>
+              <option value="SUSPENDED">SUSPENDED</option>
+              <option value="PENDING_INSTALL">PENDING_INSTALL</option>
+            </select>
+            <select
+              value={paymentFilter}
+              onChange={(e) => {
+                setPaymentFilter(e.target.value);
+                navigateWithFilters({ page: 1, payment: e.target.value });
+              }}
+              className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+            >
+              <option value="">Semua Pembayaran</option>
+              <option value="PAID">PAID</option>
+              <option value="UNPAID">UNPAID</option>
+              <option value="OVERDUE">OVERDUE</option>
+            </select>
+            <select
+              value={packageFilter}
+              onChange={(e) => {
+                setPackageFilter(e.target.value);
+                navigateWithFilters({ page: 1, pkg: e.target.value });
+              }}
+              className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+            >
+              <option value="">Semua Paket</option>
+              {packageOptions.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <select
+              value={areaFilter}
+              onChange={(e) => {
+                setAreaFilter(e.target.value);
+                navigateWithFilters({ page: 1, area: e.target.value });
+              }}
+              className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+            >
+              <option value="">Semua Bulan Order</option>
+              {areaOptions.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+            {(search || statusFilter || paymentFilter || packageFilter || areaFilter) && (
+              <div className="md:col-span-6 flex items-center justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                  Reset Filter
+                </Button>
+                <Button type="submit" variant="electric" size="sm">
+                  Terapkan Pencarian
+                </Button>
+              </div>
+            )}
+          </form>
         </CardContent>
       </Card>
 
       {/* Table */}
       <Card>
-        <CardHeader>
-          <CardTitle>Daftar Pelanggan</CardTitle>
-          <CardDescription>
-            Data berasal dari Supabase (hasil sinkronisasi Google Sheets dan input aplikasi).
-          </CardDescription>
+        <CardHeader className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div>
+            <CardTitle>Daftar Pelanggan</CardTitle>
+            <CardDescription>
+              Menampilkan {filtered.length} baris (server-side pagination dari{" "}
+              {new Intl.NumberFormat("id-ID").format(totalCount)} total data di Supabase).
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={currentPage <= 1}
+              onClick={() => navigateWithFilters({ page: currentPage - 1 })}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Sebelumnya
+            </Button>
+            <span className="text-xs font-medium text-slate-600">
+              {currentPage} / {totalPages}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={currentPage >= totalPages}
+              onClick={() => navigateWithFilters({ page: currentPage + 1 })}
+            >
+              Berikutnya
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="overflow-x-auto">
           {filtered.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
-              Belum ada data pelanggan yang cocok. Tambahkan pelanggan baru atau
-              jalankan sinkronisasi di Data Synchronization Center.
+              Tidak ada pelanggan yang cocok dengan filter / kata kunci tersebut.
             </div>
           ) : (
-            <table className="w-full min-w-[920px] text-left text-xs">
+            <table className="w-full min-w-[960px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-2.5 pr-4 font-medium">Customer ID</th>
-                  <th className="py-2.5 pr-4 font-medium">Nama & WA</th>
-                  <th className="py-2.5 pr-4 font-medium">Wilayah / ODP</th>
-                  <th className="py-2.5 pr-4 font-medium">Paket / Harga</th>
-                  <th className="py-2.5 pr-4 font-medium">Jatuh Tempo</th>
+                  <th className="py-2.5 pr-4 font-medium">SMARTPIT / ID</th>
+                  <th className="py-2.5 pr-4 font-medium">Pelanggan & Email</th>
+                  <th className="py-2.5 pr-4 font-medium">WhatsApp</th>
+                  <th className="py-2.5 pr-4 font-medium">Paket</th>
+                  <th className="py-2.5 pr-4 font-medium">Bulan & Tgl Order</th>
+                  <th className="py-2.5 pr-4 font-medium">Resi / Pengiriman</th>
                   <th className="py-2.5 pr-4 font-medium">Status</th>
                   <th className="py-2.5 pr-4 font-medium">Pembayaran</th>
                   <th className="py-2.5 font-medium text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((c) => (
+                {filtered.map((c) => {
+                  const email = extractEmail(c.notes);
+                  const ship = extractShipment(c.notes);
+                  const waHref = toWaHref(c.whatsapp_number);
+                  return (
                   <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="py-3 pr-4 font-semibold text-navy-900">
+                    <td className="py-3 pr-4 font-mono text-[11px] font-semibold text-navy-900">
                       {c.customer_code}
                     </td>
                     <td className="py-3 pr-4">
                       <p className="font-medium text-slate-900">{c.full_name}</p>
-                      <p className="text-slate-500">{c.whatsapp_number}</p>
+                      {email && (
+                        <p className="truncate max-w-[200px] text-[11px] text-slate-400">
+                          {email}
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
+                      {waHref ? (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline"
+                        >
+                          {c.whatsapp_number}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">{c.whatsapp_number}</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 font-medium text-slate-800">
+                      {c.package_name ?? "—"}
                     </td>
                     <td className="py-3 pr-4 text-slate-600">
                       <p>{c.area_zone ?? "—"}</p>
                       <p className="text-[11px] text-slate-400">
-                        {c.odp_odc_code ?? "—"}
-                      </p>
-                    </td>
-                    <td className="py-3 pr-4">
-                      <p className="font-medium">{c.package_name ?? "—"}</p>
-                      <p className="text-slate-500">
-                        {formatCurrencyIDR(c.monthly_price)}
+                        {c.installation_date ?? "—"}
+                        {c.billing_due_day ? ` · Tgl ${c.billing_due_day}` : ""}
                       </p>
                     </td>
                     <td className="py-3 pr-4 text-slate-600">
-                      {c.billing_due_day ? `Tgl ${c.billing_due_day}` : "—"}
+                      <p className="font-mono text-[11px]">
+                        {c.odp_odc_code ?? "—"}
+                      </p>
+                      {ship && (
+                        <p className="text-[11px] text-slate-400">{ship}</p>
+                      )}
                     </td>
                     <td className="py-3 pr-4">
                       <Badge variant={customerBadge(c.customer_status)}>
@@ -406,7 +556,8 @@ export function CustomersClient({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

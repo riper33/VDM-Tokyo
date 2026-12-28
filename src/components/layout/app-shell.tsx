@@ -66,7 +66,7 @@ export function AppShell({ children, user }: AppShellProps) {
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
     if (!item.permission) return true;
     if (user.roleCode === "SUPER_ADMIN") return true;
-    if (!user.roleCode) return item.phase === 1 && item.href === "/";
+    if (!user.roleCode) return item.href === "/";
     return user.permissions.includes(item.permission);
   });
 
@@ -79,42 +79,48 @@ export function AppShell({ children, user }: AppShellProps) {
   }
 
   function renderNavLinks(onSelect?: () => void) {
-    return visibleItems.map((item: NavItem) => {
-      const Icon = ICON_MAP[item.icon];
-      const active =
-        item.href === "/"
-          ? pathname === "/"
-          : pathname.startsWith(item.href);
+    const groups: { key: NavItem["group"]; label: string }[] = [
+      { key: "utama", label: "Utama" },
+      { key: "keuangan", label: "Tagihan & WA" },
+      { key: "operasional", label: "Operasional" },
+      { key: "sistem", label: "Sistem" },
+    ];
 
+    return groups.map((group) => {
+      const items = visibleItems.filter((item) => item.group === group.key);
+      if (items.length === 0) return null;
       return (
-        <Link
-          key={item.href}
-          href={item.href}
-          onClick={onSelect}
-          className={cn(
-            "flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-            active
-              ? "bg-electric-500 text-white shadow-sm"
-              : "text-slate-300 hover:bg-navy-800 hover:text-white"
-          )}
-        >
-          <span className="flex items-center gap-3 truncate">
-            <Icon className="h-4 w-4 shrink-0" />
-            <span className="truncate">{item.label}</span>
-          </span>
-          {item.phase > 1 && (
-            <span
-              className={cn(
-                "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                active
-                  ? "bg-white/20 text-white"
-                  : "bg-navy-800 text-slate-400"
-              )}
-            >
-              P{item.phase}
-            </span>
-          )}
-        </Link>
+        <div key={group.key} className="mb-3">
+          <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400/80">
+            {group.label}
+          </p>
+          <div className="space-y-0.5">
+            {items.map((item: NavItem) => {
+              const Icon = ICON_MAP[item.icon];
+              const active =
+                item.href === "/"
+                  ? pathname === "/"
+                  : pathname.startsWith(item.href);
+
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={onSelect}
+                  className={cn(
+                    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    active
+                      ? "bg-electric-500 text-white shadow-sm"
+                      : "text-slate-300 hover:bg-navy-800 hover:text-white"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
       );
     });
   }

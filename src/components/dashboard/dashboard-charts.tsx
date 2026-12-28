@@ -15,110 +15,159 @@ import {
 } from "recharts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
+interface MonthlyOrderPoint {
+  month_label: string;
+  paid_orders: number;
+  unpaid_orders: number;
+  total_orders: number;
+}
+
+interface PackagePoint {
+  package_name: string;
+  total_customers: number;
+}
+
 interface DashboardChartsProps {
-  customerBreakdown: { name: string; value: number; color: string }[];
-  warehouseBreakdown: { name: string; value: number }[];
-  billingComparison: { label: string; amount: number }[];
+  monthlyOrders: MonthlyOrderPoint[];
+  topPackages: PackagePoint[];
+  paymentBreakdown: { name: string; value: number; color: string }[];
 }
 
 export function DashboardCharts({
-  customerBreakdown,
-  warehouseBreakdown,
-  billingComparison,
+  monthlyOrders,
+  topPackages,
+  paymentBreakdown,
 }: DashboardChartsProps) {
-  const hasCustomerData = customerBreakdown.some((d) => d.value > 0);
-  const hasWarehouseData = warehouseBreakdown.some((d) => d.value > 0);
-  const hasBillingData = billingComparison.some((d) => d.amount > 0);
+  const hasMonthly = monthlyOrders.length > 0;
+  const hasPackages = topPackages.length > 0;
+  const hasPayments = paymentBreakdown.some((d) => d.value > 0);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <Card>
+    <div className="grid gap-4 lg:grid-cols-12">
+      {/* Tren Order Bulanan */}
+      <Card className="lg:col-span-7">
         <CardHeader>
-          <CardTitle>Tagihan vs Pembayaran (Bulan Ini)</CardTitle>
+          <CardTitle>Tren Order Bulanan (12 Bulan Terakhir)</CardTitle>
           <CardDescription>
-            Data real dari tabel invoices & payments di Supabase
+            Perbandingan pelanggan PAID vs UNPAID per bulan dari data Google Sheets
           </CardDescription>
         </CardHeader>
-        <CardContent className="h-64">
-          {hasBillingData ? (
+        <CardContent className="h-72">
+          {hasMonthly ? (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={billingComparison}>
+              <BarChart data={monthlyOrders}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 11 }} />
+                <XAxis dataKey="month_label" tick={{ fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                 <Tooltip
-                  formatter={(value: number) =>
-                    new Intl.NumberFormat("id-ID", {
-                      style: "currency",
-                      currency: "IDR",
-                      maximumFractionDigits: 0,
-                    }).format(value)
-                  }
+                  formatter={(value: number, name: string) => [
+                    new Intl.NumberFormat("id-ID").format(value),
+                    name,
+                  ]}
                 />
-                <Bar dataKey="amount" fill="#2563EB" radius={[6, 6, 0, 0]} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar
+                  dataKey="paid_orders"
+                  name="PAID"
+                  stackId="a"
+                  fill="#10B981"
+                  radius={[0, 0, 0, 0]}
+                />
+                <Bar
+                  dataKey="unpaid_orders"
+                  name="UNPAID"
+                  stackId="a"
+                  fill="#F59E0B"
+                  radius={[4, 4, 0, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <EmptyChartState text="Belum ada tagihan atau pembayaran bulan ini." />
+            <EmptyChartState text="Belum ada data order bulanan." />
           )}
         </CardContent>
       </Card>
 
-      <Card>
+      {/* Status Pembayaran */}
+      <Card className="lg:col-span-5">
         <CardHeader>
-          <CardTitle>Status Pelanggan</CardTitle>
+          <CardTitle>Proporsi Pembayaran</CardTitle>
           <CardDescription>
-            Pelanggan aktif, tidak aktif, dan baru bulan ini
+            Distribusi status pembayaran seluruh pelanggan aktif & historis
           </CardDescription>
         </CardHeader>
-        <CardContent className="h-64">
-          {hasCustomerData ? (
+        <CardContent className="h-72">
+          {hasPayments ? (
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
-                  data={customerBreakdown}
+                  data={paymentBreakdown}
                   dataKey="value"
                   nameKey="name"
                   cx="50%"
                   cy="50%"
-                  innerRadius={50}
-                  outerRadius={80}
+                  innerRadius={55}
+                  outerRadius={88}
                   paddingAngle={3}
                 >
-                  {customerBreakdown.map((entry) => (
+                  {paymentBreakdown.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip />
+                <Tooltip
+                  formatter={(value: number) =>
+                    new Intl.NumberFormat("id-ID").format(value)
+                  }
+                />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
               </PieChart>
             </ResponsiveContainer>
           ) : (
-            <EmptyChartState text="Belum ada data pelanggan tersinkronisasi dari Google Sheets." />
+            <EmptyChartState text="Belum ada data pembayaran." />
           )}
         </CardContent>
       </Card>
 
-      <Card>
+      {/* Top 8 Paket */}
+      <Card className="lg:col-span-12">
         <CardHeader>
-          <CardTitle>Status Perangkat Warehouse</CardTitle>
+          <CardTitle>Top 8 Paket Internet / SIM</CardTitle>
           <CardDescription>
-            Distribusi tersedia, terpasang, dan rusak
+            Distribusi paket terbanyak berdasarkan jumlah pelanggan real di Supabase
           </CardDescription>
         </CardHeader>
-        <CardContent className="h-64">
-          {hasWarehouseData ? (
+        <CardContent className="h-72">
+          {hasPackages ? (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={warehouseBreakdown}>
+              <BarChart
+                data={topPackages}
+                layout="vertical"
+                margin={{ left: 24, right: 24 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="value" fill="#0A192F" radius={[6, 6, 0, 0]} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                <YAxis
+                  dataKey="package_name"
+                  type="category"
+                  width={150}
+                  tick={{ fontSize: 11 }}
+                />
+                <Tooltip
+                  formatter={(value: number) => [
+                    new Intl.NumberFormat("id-ID").format(value) + " pelanggan",
+                    "Total",
+                  ]}
+                />
+                <Bar
+                  dataKey="total_customers"
+                  name="Pelanggan"
+                  fill="#2563EB"
+                  radius={[0, 6, 6, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <EmptyChartState text="Belum ada perangkat terdaftar di modul Warehouse." />
+            <EmptyChartState text="Belum ada data distribusi paket." />
           )}
         </CardContent>
       </Card>
