@@ -16,7 +16,9 @@ export interface NavItem {
     | "RefreshCw"
     | "UserCog"
     | "Settings"
-    | "ShieldCheck";
+    | "ShieldCheck"
+    | "Truck"
+    | "MessagesSquare";
   group: "utama" | "sistem" | "lanjutan";
   permission?: string;
 }
@@ -44,6 +46,18 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: "MessageSquare",
     group: "utama",
     permission: "whatsapp.read",
+  },
+  {
+    label: "Tracking Paket",
+    href: "/tracking",
+    icon: "Truck",
+    group: "utama",
+  },
+  {
+    label: "Team Chat",
+    href: "/chat",
+    icon: "MessagesSquare",
+    group: "utama",
   },
   {
     label: "Reports & Analytics",

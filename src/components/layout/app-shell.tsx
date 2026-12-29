@@ -19,6 +19,8 @@ import {
   UserCog,
   Settings,
   ShieldCheck,
+  Truck,
+  MessagesSquare,
   Menu,
   X,
   LogOut,
@@ -47,6 +49,8 @@ const ICON_MAP = {
   UserCog,
   Settings,
   ShieldCheck,
+  Truck,
+  MessagesSquare,
 };
 
 interface AppShellProps {
