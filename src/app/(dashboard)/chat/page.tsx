@@ -25,6 +25,17 @@ export default async function ChatPage() {
         sender_role: string;
         text: string;
         created_at: string;
+        attachments?: {
+          customer_id: string;
+          customer_code: string;
+          full_name: string;
+          package_name: string | null;
+          area_zone: string | null;
+          customer_status: string;
+          payment_status: string;
+          tracking_number: string | null;
+          sheet_status: string | null;
+        }[];
       }[])
     : [];
 

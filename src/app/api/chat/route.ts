@@ -7,6 +7,18 @@ import type { Json } from "@/types/database";
 const ALLOWED_ROOMS = new Set(["general", "admin-remote", "affiliate"]);
 const MAX_MESSAGES = 200;
 
+export interface ChatAttachment {
+  customer_id: string;
+  customer_code: string;
+  full_name: string;
+  package_name: string | null;
+  area_zone: string | null;
+  customer_status: string;
+  payment_status: string;
+  tracking_number: string | null;
+  sheet_status: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   room: string;
@@ -15,6 +27,7 @@ export interface ChatMessage {
   sender_role: string;
   text: string;
   created_at: string;
+  attachments?: ChatAttachment[];
 }
 
 const SendSchema = z.object({
@@ -24,6 +37,18 @@ const SendSchema = z.object({
 
 function settingKeyForRoom(room: string): string {
   return `team_chat_room:${room}`;
+}
+
+/**
+ * Extracts potential SMARTPIT IDs or Yamato tracking numbers from a chat message
+ * (supports plain digits like 2082754527642 and hyphenated like 7691-4113-7192).
+ */
+function extractReferenceNumbers(text: string): string[] {
+  const matches = text.match(/\b\d[\d-]{8,16}\d\b/g) ?? [];
+  const cleaned = matches
+    .map((m) => m.replace(/[^\d]/g, ""))
+    .filter((d) => d.length >= 10 && d.length <= 14);
+  return Array.from(new Set(cleaned)).slice(0, 3);
 }
 
 export async function GET(request: NextRequest) {
@@ -74,6 +99,41 @@ export async function POST(request: NextRequest) {
     const key = settingKeyForRoom(room);
     const admin = createAdminClient();
 
+    // Auto-detect SMARTPIT or Tracking numbers mentioned in the chat message
+    const refs = extractReferenceNumbers(text);
+    const attachments: ChatAttachment[] = [];
+    const seenCustIds = new Set<string>();
+
+    for (const ref of refs) {
+      const { data: found } = await admin
+        .from("customers")
+        .select(
+          "id, customer_code, full_name, package_name, area_zone, customer_status, payment_status, odp_odc_code, notes"
+        )
+        .is("deleted_at", null)
+        .or(
+          `customer_code.ilike.%${ref}%,odp_odc_code.ilike.%${ref}%,notes.ilike.%${ref}%`
+        )
+        .limit(2);
+
+      for (const c of found ?? []) {
+        if (seenCustIds.has(c.id)) continue;
+        seenCustIds.add(c.id);
+        const shipMatch = c.notes?.match(/Pengiriman:\s*([^|]+)/i);
+        attachments.push({
+          customer_id: c.id,
+          customer_code: c.customer_code,
+          full_name: c.full_name,
+          package_name: c.package_name,
+          area_zone: c.area_zone,
+          customer_status: c.customer_status,
+          payment_status: c.payment_status,
+          tracking_number: c.odp_odc_code || (ref.length === 12 ? ref : null),
+          sheet_status: shipMatch ? shipMatch[1].trim() : null,
+        });
+      }
+    }
+
     const { data: existing } = await admin
       .from("system_settings")
       .select("value")
@@ -92,6 +152,7 @@ export async function POST(request: NextRequest) {
       sender_role: session.roleName || session.roleCode || "Staff",
       text,
       created_at: new Date().toISOString(),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
 
     const nextMessages = [...currentMessages, newMessage].slice(-MAX_MESSAGES);

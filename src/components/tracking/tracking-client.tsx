@@ -1,16 +1,14 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Truck,
   Search,
   Loader2,
-  Package,
   MapPin,
   ExternalLink,
   AlertCircle,
-  CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -34,11 +32,14 @@ interface RecentShipment {
   area_zone: string | null;
 }
 
-interface TrackingResult {
+export interface TrackingResult {
   trackingNumber: string;
-  officialUrl: string;
+  formattedNumber: string;
+  yamatoTitle: string;
   yamatoStatus: string | null;
+  yamatoNote?: string | null;
   yamatoEvents: { status: string; date: string; branch: string }[];
+  officialUrl: string;
   fetchWarning: string | null;
   customers: {
     id: string;
@@ -89,17 +90,26 @@ export function TrackingClient({
     }
   }
 
+  useEffect(() => {
+    if (initialTrackingNo && initialTrackingNo.length >= 8) {
+      void runTrack(initialTrackingNo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTrackingNo]);
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void runTrack(trackingNo);
   }
+
+  const isDelivered = /delivered|complete/i.test(result?.yamatoStatus ?? "");
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-bold text-navy-900">Tracking Paket</h2>
         <p className="text-sm text-slate-500">
-          Lacak resi Kuroneko Yamato langsung dari VDM-Tokyo tanpa berpindah halaman.
+          Status langsung dari Kuroneko Yamato Transport (format tampilan resmi).
         </p>
       </div>
 
@@ -110,7 +120,7 @@ export function TrackingClient({
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <Input
-                placeholder="Masukkan nomor resi Yamato (contoh: 769140525311)"
+                placeholder="Masukkan nomor resi Yamato (contoh: 769141137192)"
                 value={trackingNo}
                 onChange={(e) => setTrackingNo(e.target.value)}
                 className="pl-9 font-mono"
@@ -128,45 +138,99 @@ export function TrackingClient({
         </CardContent>
       </Card>
 
-      {/* Tracking Result */}
+      {/* Official Yamato-style Tracking Card */}
       {result && (
-        <Card className="border-electric-200">
-          <CardHeader className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Package className="h-4 w-4 text-electric-600" />
-                Resi: <span className="font-mono">{result.trackingNumber}</span>
-              </CardTitle>
-              <CardDescription>
-                Dicek: {new Date(result.checkedAt).toLocaleString("id-ID")}
-              </CardDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              {result.yamatoStatus && (
-                <Badge
-                  variant={
-                    /delivered|completed/i.test(result.yamatoStatus)
-                      ? "success"
-                      : "info"
-                  }
+        <Card className="overflow-hidden border-slate-200 shadow-md">
+          <CardContent className="p-6 space-y-5">
+            {/* Header line matching "1st : 7691-4113-7192" */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-lg font-bold tracking-tight text-navy-900">
+                {result.yamatoTitle || `1st : ${result.formattedNumber}`}
+              </h3>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">
+                  Dicek {new Date(result.checkedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <a
+                  href={result.officialUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
                 >
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {result.yamatoStatus}
-                </Badge>
-              )}
-              <a
-                href={result.officialUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                Sumber
-                <ExternalLink className="h-3 w-3" />
-              </a>
+                  Yamato Official
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* Matched Customers in Supabase */}
+
+            {/* Big Status Bar matching Yamato UI */}
+            {result.yamatoStatus && (
+              <div
+                className={`rounded-lg px-4 py-3 text-sm font-bold ${
+                  isDelivered
+                    ? "bg-slate-200/80 text-slate-700"
+                    : "bg-electric-50 text-electric-800 border border-electric-200"
+                }`}
+              >
+                {result.yamatoStatus}
+                {result.yamatoNote && (
+                  <p className="mt-1 text-xs font-normal text-slate-600">
+                    {result.yamatoNote}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Vertical Stepper Timeline matching screenshot */}
+            {result.yamatoEvents.length > 0 ? (
+              <div className="relative pl-1">
+                {result.yamatoEvents.map((ev, idx) => {
+                  const isLast = idx === result.yamatoEvents.length - 1;
+                  return (
+                    <div key={`${ev.status}-${ev.date}-${idx}`} className="relative">
+                      <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3.5 text-sm shadow-sm">
+                        <div className="min-w-0">
+                          <p className={`font-semibold ${isLast && isDelivered ? "text-navy-900" : "text-slate-800"}`}>
+                            {ev.status}
+                          </p>
+                          {ev.branch && (
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                              <MapPin className="h-3 w-3 shrink-0" />
+                              {ev.branch}
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-medium text-slate-600 sm:text-sm">
+                          {ev.date}
+                        </span>
+                      </div>
+                      {!isLast && (
+                        <div className="ml-6 h-3 w-0.5 bg-slate-300" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : result.fetchWarning ? (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div>
+                  <p>{result.fetchWarning}</p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(result.trackingNumber);
+                      toast.success("Nomor resi disalin.");
+                    }}
+                    className="mt-1.5 font-semibold text-amber-800 underline"
+                  >
+                    Salin nomor resi ({result.formattedNumber})
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Matched Customers in VDM-Tokyo */}
             {result.customers.length > 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -197,63 +261,18 @@ export function TrackingClient({
                 </div>
               </div>
             )}
-
-            {/* Timeline events */}
-            {result.yamatoEvents.length > 0 ? (
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-navy-900">
-                  Riwayat Perjalanan Paket
-                </p>
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                  {result.yamatoEvents.map((ev, idx) => (
-                    <div
-                      key={`${ev.date}-${idx}`}
-                      className="grid gap-1 p-3 text-xs sm:grid-cols-12 sm:items-center"
-                    >
-                      <span className="font-semibold text-navy-900 sm:col-span-4">
-                        {ev.status}
-                      </span>
-                      <span className="text-slate-600 sm:col-span-3">
-                        {ev.date}
-                      </span>
-                      <span className="flex items-center gap-1 text-slate-500 sm:col-span-5">
-                        <MapPin className="h-3 w-3 shrink-0" />
-                        {ev.branch}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : result.fetchWarning ? (
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div>
-                  <p>{result.fetchWarning}</p>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(result.trackingNumber);
-                      toast.success("Nomor resi disalin.");
-                    }}
-                    className="mt-1.5 font-semibold text-amber-800 underline"
-                  >
-                    Salin nomor resi ({result.trackingNumber})
-                  </button>
-                </div>
-              </div>
-            ) : null}
           </CardContent>
         </Card>
       )}
 
-      {/* Recent Shipments from Real Sheet Data */}
+      {/* Recent Shipments */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
             Resi Pengiriman Terbaru ({recentShipments.length})
           </CardTitle>
           <CardDescription>
-            Klik salah satu resi dari data Google Sheets untuk langsung melacak.
+            Klik <strong>Lacak</strong> untuk melihat status live dari Kuroneko Yamato.
           </CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
@@ -286,7 +305,13 @@ export function TrackingClient({
                       {s.package_name ?? "—"}
                     </td>
                     <td className="py-2.5 pr-4">
-                      <Badge variant={s.sheet_status?.toUpperCase().includes("TERKIRIM") ? "success" : "default"}>
+                      <Badge
+                        variant={
+                          s.sheet_status?.toUpperCase().includes("TERKIRIM")
+                            ? "success"
+                            : "default"
+                        }
+                      >
                         {s.sheet_status ?? "—"}
                       </Badge>
                     </td>
