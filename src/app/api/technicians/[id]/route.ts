@@ -2,16 +2,20 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { writeAuditLog } from "@/lib/audit";
 import type { Json } from "@/types/database";
 
 const UpdateStaffSchema = z.object({
   technician_code: z.string().trim().min(1, "ID Staf wajib diisi").max(40),
   full_name: z.string().trim().min(2, "Nama wajib diisi").max(120),
+  email: z.string().trim().email("Format email tidak valid").or(z.literal("")).optional(),
+  role_id: z.string().uuid().or(z.literal("")).optional(),
+  role_label: z.string().trim().max(60).optional(),
+  temp_password: z.string().min(8, "Password minimal 8 karakter").or(z.literal("")).optional(),
   whatsapp_number: z.string().trim().max(50).default("—"),
   work_area: z.string().trim().max(120).optional().nullable(),
   work_schedule: z.string().trim().max(120).optional().nullable(),
   status: z.enum(["ACTIVE", "ON_LEAVE", "INACTIVE"]).default("ACTIVE"),
-  role_label: z.string().trim().max(60).optional(),
 });
 
 export async function PATCH(
@@ -40,12 +44,13 @@ export async function PATCH(
       );
     }
 
-    const { role_label, ...staffData } = parsed.data;
+    const { email, role_id, role_label, temp_password, ...staffData } = parsed.data;
+    const cleanEmail = (email ?? "").trim().toLowerCase();
     const admin = createAdminClient();
 
+    // 1. Upsert or update the staff record in public.technicians
     let saved;
     if (id.startsWith("default-staff-")) {
-      // Persist default staff permanently into public.technicians (upsert by technician_code)
       const { data, error } = await admin
         .from("technicians")
         .upsert(
@@ -85,40 +90,141 @@ export async function PATCH(
       saved = data;
     }
 
-    // Store role_label mapping cleanly inside system_settings ("admin_staff_roles")
-    if (role_label !== undefined) {
-      const { data: setting } = await admin
-        .from("system_settings")
-        .select("value")
-        .eq("setting_key", "admin_staff_roles")
+    // 2. Sync login account (Supabase Auth + public.profiles) when email is provided
+    let resolvedRoleLabel = role_label ?? "Admin Remote";
+    let accountMessage = "";
+
+    if (role_id) {
+      const { data: roleRow } = await admin
+        .from("roles")
+        .select("id, code, name")
+        .eq("id", role_id)
+        .maybeSingle();
+      if (roleRow) {
+        resolvedRoleLabel = roleRow.name;
+      }
+    }
+
+    if (cleanEmail) {
+      const { data: existingProfile } = await admin
+        .from("profiles")
+        .select("id, email, role_id")
+        .eq("email", cleanEmail)
         .maybeSingle();
 
-      const currentMap =
-        setting?.value && typeof setting.value === "object" && !Array.isArray(setting.value)
-          ? { ...(setting.value as Record<string, string>) }
-          : {};
-
-      currentMap[saved.technician_code] = role_label;
-
-      await admin.from("system_settings").upsert(
-        {
-          setting_key: "admin_staff_roles",
-          category: "operations",
-          description: "Mapping role/jabatan untuk setiap Admin Staf",
-          is_public: false,
-          value: currentMap as NonNullable<Json>,
-          updated_by: session.userId,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "setting_key" }
-      );
+      if (existingProfile) {
+        // Update existing user profile & role directly
+        await admin
+          .from("profiles")
+          .update({
+            full_name: staffData.full_name,
+            ...(role_id ? { role_id } : {}),
+            is_active: staffData.status === "ACTIVE",
+          })
+          .eq("id", existingProfile.id);
+        accountMessage = ` Terhubung dengan akun login ${cleanEmail}.`;
+      } else if (role_id && temp_password && temp_password.length >= 8) {
+        // Create new login account immediately (bypasses email rate limit!)
+        const { data: created, error: createErr } =
+          await admin.auth.admin.createUser({
+            email: cleanEmail,
+            password: temp_password,
+            email_confirm: true,
+            user_metadata: { full_name: staffData.full_name },
+          });
+        if (createErr || !created?.user) {
+          return NextResponse.json(
+            { error: createErr?.message ?? "Gagal membuat akun login." },
+            { status: 400 }
+          );
+        }
+        await admin.from("profiles").upsert(
+          {
+            id: created.user.id,
+            email: cleanEmail,
+            full_name: staffData.full_name,
+            role_id,
+            is_active: staffData.status === "ACTIVE",
+          },
+          { onConflict: "id" }
+        );
+        await writeAuditLog({
+          actorId: session.userId,
+          actorEmail: session.email,
+          action: "STAFF_ACCOUNT_CREATED",
+          entityType: "profile",
+          entityId: created.user.id,
+          newValue: { email: cleanEmail, full_name: staffData.full_name, role: resolvedRoleLabel },
+        });
+        accountMessage = ` Akun login ${cleanEmail} berhasil dibuat.`;
+      } else if (role_id) {
+        // Send email invite if no temp password was provided
+        const { data: inviteData, error: inviteErr } =
+          await admin.auth.admin.inviteUserByEmail(cleanEmail, {
+            data: { full_name: staffData.full_name },
+            redirectTo: "https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password",
+          });
+        if (!inviteErr && inviteData?.user) {
+          await admin.from("profiles").upsert(
+            {
+              id: inviteData.user.id,
+              email: cleanEmail,
+              full_name: staffData.full_name,
+              role_id,
+              is_active: staffData.status === "ACTIVE",
+            },
+            { onConflict: "id" }
+          );
+          accountMessage = ` Email undangan login dikirim ke ${cleanEmail}.`;
+        } else if (inviteErr) {
+          return NextResponse.json(
+            {
+              error: `Data staf tersimpan, tetapi gagal kirim email undangan: ${inviteErr.message}. Isi Password Sementara (min 8 karakter) untuk membuat akun langsung.`,
+            },
+            { status: 400 }
+          );
+        }
+      }
     }
+
+    // 3. Persist email + role_label metadata in system_settings ("admin_staff_roles")
+    const { data: setting } = await admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", "admin_staff_roles")
+      .maybeSingle();
+
+    const currentMap =
+      setting?.value && typeof setting.value === "object" && !Array.isArray(setting.value)
+        ? { ...(setting.value as Record<string, unknown>) }
+        : {};
+
+    currentMap[saved.technician_code] = {
+      role_label: resolvedRoleLabel,
+      role_id: role_id || null,
+      email: cleanEmail || null,
+    };
+
+    await admin.from("system_settings").upsert(
+      {
+        setting_key: "admin_staff_roles",
+        category: "operations",
+        description: "Mapping role & email login untuk setiap Admin Staf",
+        is_public: false,
+        value: currentMap as NonNullable<Json>,
+        updated_by: session.userId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "setting_key" }
+    );
 
     return NextResponse.json({
       ok: true,
+      message: `Data ${staffData.full_name} tersimpan.${accountMessage}`,
       staff: {
         ...saved,
-        role_label: role_label ?? "Admin Remote",
+        role_label: resolvedRoleLabel,
+        email: cleanEmail || null,
       },
     });
   } catch (err) {

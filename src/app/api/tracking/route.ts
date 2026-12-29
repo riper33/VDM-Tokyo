@@ -2,6 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSessionContext } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
+export const runtime = "nodejs";
+export const preferredRegion = "hnd1"; // Tokyo, Japan — lowest latency & JP carrier compatibility
+
 const YAMATO_TRACKING_URL = "https://track.kuronekoyamato.co.jp/english/tracking";
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -61,11 +64,7 @@ export async function POST(request: NextRequest) {
 
     try {
       const initRes = await fetch(YAMATO_TRACKING_URL, {
-        headers: {
-          "User-Agent": BROWSER_UA,
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "en-US,en;q=0.9",
-        },
+        headers: { "User-Agent": BROWSER_UA },
         signal: AbortSignal.timeout(10000),
         cache: "no-store",
       });
@@ -82,7 +81,7 @@ export async function POST(request: NextRequest) {
       const timeid = (initHtml.match(/name="timeid"\s+value="([^"]+)"/i) ?? [])[1];
 
       if (!timeid) {
-        fetchWarning = "Tidak dapat mengambil token sesi dari server Kuroneko Yamato.";
+        fetchWarning = `Sesi Kuroneko Yamato tidak tersedia (HTTP ${initRes.status}).`;
       } else {
         const formBody = new URLSearchParams({
           timeid,
@@ -95,8 +94,6 @@ export async function POST(request: NextRequest) {
           headers: {
             "User-Agent": BROWSER_UA,
             "Content-Type": "application/x-www-form-urlencoded",
-            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
             Origin: "https://track.kuronekoyamato.co.jp",
             Referer: YAMATO_TRACKING_URL,
             ...(cookies ? { Cookie: cookies } : {}),
@@ -129,41 +126,41 @@ export async function POST(request: NextRequest) {
             if (cleaned) yamatoNote = cleaned;
           }
 
-          // Parse exact <ol><li><div class="item">...</div><div class="date">...</div></li></ol>
+          // Primary parser: exact <li> inside tracking-invoice-block-detail
           const detailBlockMatch = html.match(
-            /<div[^>]*class="[^"]*tracking-invoice-block-detail[^"]*"[^>]*>([\s\S]*?)<\/div>\s*(?:<div[^>]*class="[^"]*tracking-invoice-block-footer|$)/i
+            /<div[^>]*class="[^"]*tracking-invoice-block-detail[^"]*"[^>]*>([\s\S]*?)<\/ol>/i
           );
-          const detailHtml = detailBlockMatch ? detailBlockMatch[1] : html;
-          const liMatches = detailHtml.match(/<li[^>]*>[\s\S]*?<\/li>/gi) ?? [];
+          const sourceHtml = detailBlockMatch ? detailBlockMatch[1] : html;
 
-          for (const li of liMatches) {
-            const itemMatch = li.match(
-              /<div[^>]*class="[^"]*item[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+          const itemDateRegex =
+            /<li[^>]*>\s*<div[^>]*class="[^"]*item[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<div[^>]*class="[^"]*date[^"]*"[^>]*>([\s\S]*?)<\/div>(?:\s*<div[^>]*class="[^"]*(?:place|branch|name)[^"]*"[^>]*>([\s\S]*?)<\/div>)?[\s\S]*?<\/li>/gi;
+
+          let m: RegExpExecArray | null;
+          while ((m = itemDateRegex.exec(sourceHtml)) !== null) {
+            yamatoEvents.push({
+              status: stripHtml(m[1]),
+              date: stripHtml(m[2]),
+              branch: m[3] ? stripHtml(m[3]) : "",
+            });
+          }
+
+          // Secondary fallback: match summary anchor status (e.g., <a class="js-tracking-detail">...Delivered</a>)
+          if (!yamatoStatus) {
+            const summaryState = html.match(
+              /class="js-tracking-detail"[^>]*>([\s\S]*?)<\/a>/i
             );
-            const dateMatch = li.match(
-              /<div[^>]*class="[^"]*date[^"]*"[^>]*>([\s\S]*?)<\/div>/i
-            );
-            const placeMatch = li.match(
-              /<div[^>]*class="[^"]*(?:place|branch|name)[^"]*"[^>]*>([\s\S]*?)<\/div>/i
-            );
-            if (itemMatch) {
-              yamatoEvents.push({
-                status: stripHtml(itemMatch[1]),
-                date: dateMatch ? stripHtml(dateMatch[1]) : "",
-                branch: placeMatch ? stripHtml(placeMatch[1]) : "",
-              });
+            if (summaryState) {
+              yamatoStatus = stripHtml(summaryState[1]).replace(/^\d{1,2}\/\d{1,2}\s*/, "").trim();
             }
           }
 
           if (!yamatoStatus && yamatoEvents.length === 0) {
-            fetchWarning =
-              "Nomor resi belum terdaftar di Kuroneko Yamato atau belum ada data pengiriman.";
+            fetchWarning = `Nomor resi belum terdaftar atau server Yamato membatasi akses otomatis (HTTP ${res.status}, len ${html.length}).`;
           }
         }
       }
-    } catch {
-      fetchWarning =
-        "Tidak dapat menjangkau server Kuroneko Yamato saat ini (timeout). Coba ulangi beberapa saat lagi.";
+    } catch (err) {
+      fetchWarning = `Gagal menghubungi server Kuroneko Yamato (${err instanceof Error ? err.message : "timeout"}).`;
     }
 
     return NextResponse.json({

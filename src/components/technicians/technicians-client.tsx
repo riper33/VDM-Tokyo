@@ -2,12 +2,18 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Wrench, X, Loader2, Pencil } from "lucide-react";
+import { Plus, Wrench, X, Loader2, Pencil, CheckCircle2, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
+interface RoleOption {
+  id: string;
+  code: string;
+  name: string;
+}
 
 interface TechRow {
   id: string;
@@ -17,35 +23,33 @@ interface TechRow {
   work_area: string | null;
   status: string;
   work_schedule: string | null;
+  email?: string | null;
+  role_id?: string | null;
   role_label?: string;
+  has_login_account?: boolean;
   work_orders_count: number;
 }
-
-const ROLE_OPTIONS = [
-  "Super Admin",
-  "Admin",
-  "Admin Remote",
-  "Customer Service",
-  "Finance",
-  "Warehouse",
-  "Affiliate",
-];
 
 const EMPTY_FORM = {
   technician_code: "",
   full_name: "",
+  email: "",
+  role_id: "",
+  role_label: "Admin Remote",
+  temp_password: "",
   whatsapp_number: "",
   work_area: "",
-  role_label: "Admin Remote",
   status: "ACTIVE",
   work_schedule: "Senin–Sabtu 08:00–17:00",
 };
 
 export function TechniciansClient({
   technicians,
+  roles,
   canWrite,
 }: {
   technicians: TechRow[];
+  roles: RoleOption[];
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -56,18 +60,29 @@ export function TechniciansClient({
 
   function openCreate() {
     setEditingId(null);
-    setForm(EMPTY_FORM);
+    setForm({
+      ...EMPTY_FORM,
+      role_id: roles.find((r) => r.code === "ADMIN")?.id ?? roles[0]?.id ?? "",
+      role_label: roles.find((r) => r.code === "ADMIN")?.name ?? "Admin",
+    });
     setOpen(true);
   }
 
   function openEdit(t: TechRow) {
     setEditingId(t.id);
+    const matchedRole =
+      roles.find((r) => r.id === t.role_id) ??
+      roles.find((r) => r.name.toLowerCase() === (t.role_label ?? "").toLowerCase()) ??
+      roles.find((r) => r.code === "ADMIN");
     setForm({
       technician_code: t.technician_code,
       full_name: t.full_name,
+      email: t.email ?? "",
+      role_id: matchedRole?.id ?? "",
+      role_label: matchedRole?.name ?? t.role_label ?? "Admin Remote",
+      temp_password: "",
       whatsapp_number: t.whatsapp_number === "—" ? "" : t.whatsapp_number,
       work_area: t.work_area ?? "",
-      role_label: t.role_label ?? "Admin Remote",
       status: t.status,
       work_schedule: t.work_schedule ?? "",
     });
@@ -91,9 +106,10 @@ export function TechniciansClient({
         return;
       }
       toast.success(
-        editingId
-          ? "Data admin staf berhasil diperbarui."
-          : "Admin staf berhasil ditambahkan."
+        json.message ||
+          (editingId
+            ? "Data admin staf berhasil diperbarui."
+            : "Admin staf berhasil ditambahkan.")
       );
       setOpen(false);
       router.refresh();
@@ -110,7 +126,7 @@ export function TechniciansClient({
         <div>
           <h2 className="text-xl font-bold text-navy-900">Admin Staf</h2>
           <p className="text-sm text-slate-500">
-            Kelola data, kontak WhatsApp, role/jabatan, dan jadwal setiap staf operasional.
+            Kelola data, email login, role sistem (RBAC), dan kontak setiap admin staf.
           </p>
         </div>
         {canWrite && (
@@ -134,14 +150,14 @@ export function TechniciansClient({
               Belum ada admin staf terdaftar.
             </p>
           ) : (
-            <table className="w-full min-w-[780px] text-left text-xs">
+            <table className="w-full min-w-[880px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
                   <th className="py-2.5 pr-4 font-medium">ID Staf</th>
                   <th className="py-2.5 pr-4 font-medium">Nama &amp; WA</th>
-                  <th className="py-2.5 pr-4 font-medium">Role / Jabatan</th>
-                  <th className="py-2.5 pr-4 font-medium">Wilayah Kerja</th>
-                  <th className="py-2.5 pr-4 font-medium">Jadwal</th>
+                  <th className="py-2.5 pr-4 font-medium">Email &amp; Login</th>
+                  <th className="py-2.5 pr-4 font-medium">Role Sistem</th>
+                  <th className="py-2.5 pr-4 font-medium">Wilayah / Jadwal</th>
                   <th className="py-2.5 pr-4 font-medium">Status</th>
                   {canWrite && (
                     <th className="py-2.5 text-right font-medium">Aksi</th>
@@ -159,10 +175,34 @@ export function TechniciansClient({
                       <p className="text-slate-500">{t.whatsapp_number}</p>
                     </td>
                     <td className="py-3 pr-4">
+                      {t.email ? (
+                        <div className="space-y-0.5">
+                          <p className="flex items-center gap-1 text-slate-700">
+                            <Mail className="h-3 w-3 text-slate-400" />
+                            {t.email}
+                          </p>
+                          {t.has_login_account && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Akun Login Aktif
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          Belum ada email login
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
                       <Badge variant="info">{t.role_label ?? "Admin Remote"}</Badge>
                     </td>
-                    <td className="py-3 pr-4 text-slate-600">{t.work_area ?? "—"}</td>
-                    <td className="py-3 pr-4 text-slate-600">{t.work_schedule ?? "—"}</td>
+                    <td className="py-3 pr-4 text-slate-600">
+                      <p>{t.work_area ?? "—"}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {t.work_schedule ?? "—"}
+                      </p>
+                    </td>
                     <td className="py-3 pr-4">
                       <Badge
                         variant={
@@ -185,7 +225,7 @@ export function TechniciansClient({
                           onClick={() => openEdit(t)}
                         >
                           <Pencil className="h-3.5 w-3.5" />
-                          Edit
+                          Edit &amp; Akses
                         </Button>
                       </td>
                     )}
@@ -202,7 +242,7 @@ export function TechniciansClient({
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-navy-900">
-                {editingId ? "Edit Admin Staf" : "Tambah Admin Staf"}
+                {editingId ? "Edit Admin Staf & Akses Login" : "Tambah Admin Staf"}
               </h3>
               <button
                 type="button"
@@ -213,16 +253,30 @@ export function TechniciansClient({
               </button>
             </div>
             <form onSubmit={handleSave} className="space-y-3">
-              <div className="space-y-1">
-                <Label>ID Staf *</Label>
-                <Input
-                  required
-                  value={form.technician_code}
-                  onChange={(e) =>
-                    setForm({ ...form, technician_code: e.target.value })
-                  }
-                  placeholder="STAF-01"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>ID Staf *</Label>
+                  <Input
+                    required
+                    value={form.technician_code}
+                    onChange={(e) =>
+                      setForm({ ...form, technician_code: e.target.value })
+                    }
+                    placeholder="STAF-01"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Status</Label>
+                  <select
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value })}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+                  >
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="ON_LEAVE">ON_LEAVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
+                  </select>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label>Nama Lengkap *</Label>
@@ -234,22 +288,55 @@ export function TechniciansClient({
                   }
                 />
               </div>
-              <div className="space-y-1">
-                <Label>Role / Jabatan</Label>
-                <select
-                  value={form.role_label}
-                  onChange={(e) =>
-                    setForm({ ...form, role_label: e.target.value })
-                  }
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
-                >
-                  {ROLE_OPTIONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+
+              <div className="rounded-lg border border-electric-100 bg-electric-50/40 p-3 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-electric-800">
+                  Akses Login (Terhubung ke User Management)
+                </p>
+                <div className="space-y-1">
+                  <Label>Email Login</Label>
+                  <Input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    placeholder="staff@vdm-tokyo.id"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Role Sistem (RBAC)</Label>
+                  <select
+                    value={form.role_id}
+                    onChange={(e) => {
+                      const picked = roles.find((r) => r.id === e.target.value);
+                      setForm({
+                        ...form,
+                        role_id: e.target.value,
+                        role_label: picked?.name ?? form.role_label,
+                      });
+                    }}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+                  >
+                    <option value="">— Pilih Role —</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Password Awal (Opsional, min. 8 karakter)</Label>
+                  <Input
+                    type="password"
+                    value={form.temp_password}
+                    onChange={(e) =>
+                      setForm({ ...form, temp_password: e.target.value })
+                    }
+                    placeholder="Isi untuk buat akun langsung tanpa email limit"
+                  />
+                </div>
               </div>
+
               <div className="space-y-1">
                 <Label>Nomor WhatsApp</Label>
                 <Input
@@ -277,18 +364,6 @@ export function TechniciansClient({
                     setForm({ ...form, work_schedule: e.target.value })
                   }
                 />
-              </div>
-              <div className="space-y-1">
-                <Label>Status</Label>
-                <select
-                  value={form.status}
-                  onChange={(e) => setForm({ ...form, status: e.target.value })}
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
-                >
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="ON_LEAVE">ON_LEAVE</option>
-                  <option value="INACTIVE">INACTIVE</option>
-                </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button

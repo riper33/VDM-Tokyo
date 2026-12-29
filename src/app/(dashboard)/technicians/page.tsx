@@ -7,6 +7,8 @@ import { ADMIN_STAFF_OPTIONS } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+type StaffMeta = { role_label?: string; role_id?: string | null; email?: string | null };
+
 export default async function TechniciansPage() {
   const session = await getSessionContext();
   if (!session) redirect("/login");
@@ -20,26 +22,49 @@ export default async function TechniciansPage() {
 
   const supabase = await createClient();
   const admin = createAdminClient();
-  const [{ data: techs }, { data: orders }, { data: roleSetting }] = await Promise.all([
-    supabase
-      .from("technicians")
-      .select("id, technician_code, full_name, whatsapp_number, work_area, status, work_schedule")
-      .is("deleted_at", null)
-      .order("technician_code"),
-    supabase.from("work_orders").select("technician_id").is("deleted_at", null),
-    admin
-      .from("system_settings")
-      .select("value")
-      .eq("setting_key", "admin_staff_roles")
-      .maybeSingle(),
-  ]);
+  const [{ data: techs }, { data: orders }, { data: roleSetting }, { data: roles }, { data: profiles }] =
+    await Promise.all([
+      supabase
+        .from("technicians")
+        .select("id, technician_code, full_name, whatsapp_number, work_area, status, work_schedule")
+        .is("deleted_at", null)
+        .order("technician_code"),
+      supabase.from("work_orders").select("technician_id").is("deleted_at", null),
+      admin
+        .from("system_settings")
+        .select("value")
+        .eq("setting_key", "admin_staff_roles")
+        .maybeSingle(),
+      admin.from("roles").select("id, code, name").order("code"),
+      admin
+        .from("profiles")
+        .select("id, email, full_name, role_id, is_active, roles ( id, code, name )"),
+    ]);
 
-  const roleMap =
+  const rawMap =
     roleSetting?.value &&
     typeof roleSetting.value === "object" &&
     !Array.isArray(roleSetting.value)
-      ? (roleSetting.value as Record<string, string>)
+      ? (roleSetting.value as Record<string, string | StaffMeta>)
       : {};
+
+  const getMeta = (code: string): StaffMeta => {
+    const entry = rawMap[code];
+    if (!entry) return {};
+    if (typeof entry === "string") return { role_label: entry };
+    return entry;
+  };
+
+  const profileByEmail = new Map<string, { email: string; role_id: string | null; role_name: string | null; is_active: boolean }>();
+  for (const p of profiles ?? []) {
+    const r = p.roles as { id: string; code: string; name: string } | null;
+    profileByEmail.set(p.email.toLowerCase(), {
+      email: p.email,
+      role_id: p.role_id,
+      role_name: r?.name ?? null,
+      is_active: p.is_active,
+    });
+  }
 
   const countMap = new Map<string, number>();
   (orders ?? []).forEach((o) => {
@@ -48,11 +73,18 @@ export default async function TechniciansPage() {
     }
   });
 
-  const dbStaff = (techs ?? []).map((t) => ({
-    ...t,
-    role_label: roleMap[t.technician_code] ?? "Admin Remote",
-    work_orders_count: countMap.get(t.id) ?? 0,
-  }));
+  const dbStaff = (techs ?? []).map((t) => {
+    const meta = getMeta(t.technician_code);
+    const prof = meta.email ? profileByEmail.get(meta.email.toLowerCase()) : undefined;
+    return {
+      ...t,
+      email: meta.email ?? null,
+      role_id: prof?.role_id ?? meta.role_id ?? null,
+      role_label: prof?.role_name ?? meta.role_label ?? "Admin Remote",
+      has_login_account: Boolean(prof),
+      work_orders_count: countMap.get(t.id) ?? 0,
+    };
+  });
 
   const existingCodes = new Set(dbStaff.map((s) => s.technician_code.toUpperCase()));
   const existingNames = new Set(dbStaff.map((s) => s.full_name.trim().toLowerCase()));
@@ -66,21 +98,29 @@ export default async function TechniciansPage() {
       ({ name, code }) =>
         !existingNames.has(name.toLowerCase()) && !existingCodes.has(code)
     )
-    .map(({ name, code, idx }) => ({
-      id: `default-staff-${idx + 1}`,
-      technician_code: code,
-      full_name: name,
-      whatsapp_number: "—",
-      work_area: "Japan / Remote Admin",
-      status: "ACTIVE",
-      work_schedule: "Operasional Harian",
-      role_label: roleMap[code] ?? "Admin Remote",
-      work_orders_count: 0,
-    }));
+    .map(({ name, code, idx }) => {
+      const meta = getMeta(code);
+      const prof = meta.email ? profileByEmail.get(meta.email.toLowerCase()) : undefined;
+      return {
+        id: `default-staff-${idx + 1}`,
+        technician_code: code,
+        full_name: name,
+        whatsapp_number: "—",
+        work_area: "Japan / Remote Admin",
+        status: "ACTIVE",
+        work_schedule: "Operasional Harian",
+        email: meta.email ?? null,
+        role_id: prof?.role_id ?? meta.role_id ?? null,
+        role_label: prof?.role_name ?? meta.role_label ?? "Admin Remote",
+        has_login_account: Boolean(prof),
+        work_orders_count: 0,
+      };
+    });
 
   return (
     <TechniciansClient
       technicians={[...defaultStaff, ...dbStaff]}
+      roles={roles ?? []}
       canWrite={
         hasPermission(session, "technicians.write") ||
         session.roleCode === "SUPER_ADMIN"
