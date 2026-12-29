@@ -67,15 +67,15 @@ export function TechniciansClient({
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">Technician Management</h2>
+          <h2 className="text-xl font-bold text-navy-900">Admin Staf</h2>
           <p className="text-sm text-slate-500">
-            Data teknisi lapangan, wilayah kerja, jadwal, dan jumlah pekerjaan.
+            Data admin staf operasional, kontak, jadwal, dan penugasan.
           </p>
         </div>
         {canWrite && (
           <Button variant="electric" onClick={() => setOpen(true)}>
             <Plus className="h-4 w-4" />
-            Tambah Teknisi
+            Tambah Admin Staf
           </Button>
         )}
       </div>
@@ -84,19 +84,19 @@ export function TechniciansClient({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Wrench className="h-4 w-4 text-electric-500" />
-            Daftar Teknisi ({technicians.length})
+            Daftar Admin Staf ({technicians.length})
           </CardTitle>
         </CardHeader>
         <CardContent className="overflow-x-auto">
           {technicians.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
-              Belum ada teknisi terdaftar.
+              Belum ada admin staf tambahan terdaftar. Daftar default: Ian san, Darius san, Rini san, Iky san, Steven san.
             </p>
           ) : (
             <table className="w-full min-w-[700px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-2.5 pr-4 font-medium">Technician ID</th>
+                  <th className="py-2.5 pr-4 font-medium">ID Staf</th>
                   <th className="py-2.5 pr-4 font-medium">Nama & WA</th>
                   <th className="py-2.5 pr-4 font-medium">Wilayah Kerja</th>
                   <th className="py-2.5 pr-4 font-medium">Jadwal</th>
@@ -132,11 +132,11 @@ export function TechniciansClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-navy-900">Tambah Teknisi</h3>
+              <h3 className="text-base font-bold text-navy-900">Tambah Admin Staf</h3>
               <button onClick={() => setOpen(false)} className="p-1 text-slate-500"><X className="h-5 w-5" /></button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
-              <div className="space-y-1"><Label>Technician ID *</Label><Input required value={form.technician_code} onChange={(e) => setForm({ ...form, technician_code: e.target.value })} placeholder="TECH-01" /></div>
+              <div className="space-y-1"><Label>ID Staf *</Label><Input required value={form.technician_code} onChange={(e) => setForm({ ...form, technician_code: e.target.value })} placeholder="STAF-01" /></div>
               <div className="space-y-1"><Label>Nama Lengkap *</Label><Input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
               <div className="space-y-1"><Label>Nomor WhatsApp *</Label><Input required value={form.whatsapp_number} onChange={(e) => setForm({ ...form, whatsapp_number: e.target.value })} placeholder="6281234567890" /></div>
               <div className="space-y-1"><Label>Wilayah Kerja</Label><Input value={form.work_area} onChange={(e) => setForm({ ...form, work_area: e.target.value })} /></div>

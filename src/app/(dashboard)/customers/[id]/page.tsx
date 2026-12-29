@@ -10,6 +10,7 @@ import {
   buildWhatsAppUrl,
   splitCustomerCode,
   extractBillingCycle,
+  extractAdminStaff,
 } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -73,6 +74,7 @@ export default async function CustomerDetailPage({
   const { baseId, tag } = splitCustomerCode(customer.customer_code);
   const waHref = buildWhatsAppUrl(customer.whatsapp_number);
   const cycle = extractBillingCycle(customer.notes);
+  const adminStaff = extractAdminStaff(customer.notes);
 
   return (
     <div className="space-y-6">
@@ -129,6 +131,7 @@ export default async function CustomerDetailPage({
             <p><span className="text-slate-500">Paket:</span> {customer.package_name ?? "—"} ({customer.bandwidth_label ?? "—"})</p>
             <p><span className="text-slate-500">Harga Bulanan:</span> <strong>{formatCurrencyJPY(customer.monthly_price)}</strong></p>
             <p><span className="text-slate-500">Jatuh Tempo:</span> {cycle ? `Siklus ${cycle}` : customer.billing_due_day ? `Tgl ${customer.billing_due_day}` : "—"}</p>
+            <p><span className="text-slate-500">Admin Staf:</span> {adminStaff ?? "—"}</p>
           </CardContent>
         </Card>
 

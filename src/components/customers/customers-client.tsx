@@ -26,6 +26,8 @@ import {
   BILLING_CYCLE_PRESETS,
   extractBillingCycle,
   splitCustomerCode,
+  ADMIN_STAFF_OPTIONS,
+  extractAdminStaff,
 } from "@/lib/utils";
 import type { Database } from "@/types/database";
 
@@ -92,6 +94,7 @@ const EMPTY_FORM = {
   customer_status: "ACTIVE",
   payment_status: "UNPAID",
   installed_by_technician_id: "",
+  admin_staff_name: "",
   device_serial_number: "",
   device_mac_address: "",
   ip_address: "",
@@ -202,6 +205,7 @@ export function CustomersClient({
       customer_status: c.customer_status,
       payment_status: c.payment_status,
       installed_by_technician_id: c.installed_by_technician_id ?? "",
+      admin_staff_name: extractAdminStaff(c.notes) ?? "",
       device_serial_number: c.device_serial_number ?? "",
       device_mac_address: c.device_mac_address ?? "",
       ip_address: c.ip_address ?? "",
@@ -219,12 +223,14 @@ export function CustomersClient({
         .replace(/\s*\|\s*Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}/gi, "")
         .replace(/^Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}\s*\|\s*/i, "")
         .replace(/^Siklus:\s*[0-9]{1,2}\s*[-–]\s*[0-9]{1,2}$/i, "")
+        .replace(/\s*\|\s*Admin\s*Staf:\s*[^|]+/gi, "")
+        .replace(/^Admin\s*Staf:\s*[^|]+\|\s*/i, "")
+        .replace(/^Admin\s*Staf:\s*[^|]+$/i, "")
         .trim();
-      const mergedNotes = form.billing_cycle
-        ? cleanedNotes
-          ? `${cleanedNotes} | Siklus: ${form.billing_cycle}`
-          : `Siklus: ${form.billing_cycle}`
-        : cleanedNotes;
+      const noteExtras: string[] = [];
+      if (form.billing_cycle) noteExtras.push(`Siklus: ${form.billing_cycle}`);
+      if (form.admin_staff_name) noteExtras.push(`Admin Staf: ${form.admin_staff_name}`);
+      const mergedNotes = [cleanedNotes, ...noteExtras].filter(Boolean).join(" | ");
 
       // Support end-of-month cycle like "31-1" cleanly by storing due_day = 1 when cycle is 31-1
       const derivedDueDay =
@@ -245,6 +251,7 @@ export function CustomersClient({
         billing_due_day: derivedDueDay,
       };
       delete (payload as Record<string, unknown>).billing_cycle;
+      delete (payload as Record<string, unknown>).admin_staff_name;
 
       const url = editingId ? `/api/customers/${editingId}` : "/api/customers";
       const method = editingId ? "PATCH" : "POST";
@@ -758,23 +765,35 @@ export function CustomersClient({
                 </select>
               </div>
               <div className="space-y-1.5">
-                <Label>Teknisi Pemasangan</Label>
+                <Label>Admin Staf</Label>
                 <select
-                  value={form.installed_by_technician_id}
+                  value={form.admin_staff_name}
                   onChange={(e) =>
                     setForm({
                       ...form,
-                      installed_by_technician_id: e.target.value,
+                      admin_staff_name: e.target.value,
                     })
                   }
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                 >
-                  <option value="">— Pilih Teknisi —</option>
-                  {technicians.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.technician_code} — {t.full_name}
+                  <option value="">— Pilih Admin Staf —</option>
+                  {ADMIN_STAFF_OPTIONS.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
                     </option>
                   ))}
+                  {technicians
+                    .filter(
+                      (t) =>
+                        !ADMIN_STAFF_OPTIONS.some(
+                          (n) => n.toLowerCase() === t.full_name.toLowerCase()
+                        )
+                    )
+                    .map((t) => (
+                      <option key={t.id} value={t.full_name}>
+                        {t.full_name}
+                      </option>
+                    ))}
                 </select>
               </div>
               <div className="space-y-1.5">

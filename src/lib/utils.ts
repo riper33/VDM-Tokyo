@@ -142,3 +142,17 @@ export function splitCustomerCode(code: string | null | undefined): {
     tag: match[2].trim() || null,
   };
 }
+
+export const ADMIN_STAFF_OPTIONS = [
+  "Ian san",
+  "Darius san",
+  "Rini san",
+  "Iky san",
+  "Steven san",
+] as const;
+
+export function extractAdminStaff(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const m = notes.match(/Admin\s*Staf:\s*([^|]+)/i);
+  return m ? m[1].trim() : null;
+}

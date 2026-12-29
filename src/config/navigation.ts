@@ -106,7 +106,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     permission: "network.read",
   },
   {
-    label: "Technicians",
+    label: "Admin Staf",
     href: "/technicians",
     icon: "Wrench",
     group: "lanjutan",
