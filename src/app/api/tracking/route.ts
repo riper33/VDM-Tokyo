@@ -3,11 +3,50 @@ import { getSessionContext } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const preferredRegion = "hnd1"; // Tokyo, Japan — lowest latency & JP carrier compatibility
+export const preferredRegion = "hnd1"; // Tokyo, Japan
 
-const YAMATO_TRACKING_URL = "https://track.kuronekoyamato.co.jp/english/tracking";
+const YAMATO_TNEKO_URL = "https://toi.kuronekoyamato.co.jp/cgi-bin/tneko";
+const YAMATO_ENGLISH_URL = "https://track.kuronekoyamato.co.jp/english/tracking";
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+const JP_TO_EN_STATUS: Record<string, string> = {
+  "荷物受付": "Shipment Accepted",
+  "発送済み": "Shipped Out",
+  "発送": "Shipped Out",
+  "作業店通過": "In Transit",
+  "輸送中": "In Transit",
+  "配達中": "Out for Delivery",
+  "持戻": "Delivery Attempted (On Hold)",
+  "持戻（ご不在）": "Delivery Attempted (Absent)",
+  "ご不在": "Recipient Absent",
+  "配達完了": "Delivered",
+  "投函完了": "Delivered to Mailbox",
+  "投函予定": "Scheduled for Mailbox",
+  "調査中": "Under Investigation",
+  "返品": "Returned to Sender",
+  "保管中": "Held at Branch",
+  "来店": "Picked Up at Branch",
+  "伝票番号未登録": "Not Registered",
+};
+
+function translateStatus(raw: string): string {
+  const trimmed = raw.trim();
+  if (JP_TO_EN_STATUS[trimmed]) return JP_TO_EN_STATUS[trimmed];
+  for (const [jp, en] of Object.entries(JP_TO_EN_STATUS)) {
+    if (trimmed.includes(jp)) return en;
+  }
+  return trimmed;
+}
+
+function formatJpDate(raw: string): string {
+  return raw
+    .replace(/(\d{1,2})月(\d{1,2})日/, (_, m: string, d: string) => {
+      return `${m.padStart(2, "0")}/${d.padStart(2, "0")}`;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function stripHtml(input: string): string {
   return input
@@ -27,6 +66,63 @@ function formatYamatoNumber(digits: string): string {
     return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 12)}`;
   }
   return digits;
+}
+
+function parseYamatoHtml(html: string): {
+  yamatoTitle: string | null;
+  yamatoStatus: string | null;
+  yamatoNote: string | null;
+  yamatoEvents: { status: string; date: string; branch: string }[];
+} {
+  let yamatoTitle: string | null = null;
+  let yamatoStatus: string | null = null;
+  let yamatoNote: string | null = null;
+  const yamatoEvents: { status: string; date: string; branch: string }[] = [];
+
+  const titleMatch = html.match(
+    /<h3[^>]*class="[^"]*tracking-invoice-block-title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i
+  );
+  if (titleMatch) {
+    yamatoTitle = stripHtml(titleMatch[1]).replace(/件目/, "st");
+  }
+
+  const stateMatch = html.match(
+    /<h4[^>]*class="[^"]*tracking-invoice-block-state-title[^"]*"[^>]*>([\s\S]*?)<\/h4>/i
+  );
+  if (stateMatch) {
+    yamatoStatus = translateStatus(stripHtml(stateMatch[1]));
+  }
+
+  const noteMatch = html.match(
+    /<div[^>]*class="[^"]*tracking-invoice-block-state-summary[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+  );
+  if (noteMatch) {
+    const cleaned = stripHtml(noteMatch[1]);
+    if (cleaned) yamatoNote = cleaned;
+  }
+
+  const detailBlockMatch = html.match(
+    /<div[^>]*class="[^"]*tracking-invoice-block-detail[^"]*"[^>]*>([\s\S]*?)<\/ol>/i
+  );
+  const sourceHtml = detailBlockMatch ? detailBlockMatch[1] : html;
+
+  const itemDateRegex =
+    /<li[^>]*>\s*<div[^>]*class="[^"]*item[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<div[^>]*class="[^"]*date[^"]*"[^>]*>([\s\S]*?)<\/div>(?:\s*<div[^>]*class="[^"]*(?:place|branch|name)[^"]*"[^>]*>([\s\S]*?)<\/div>)?[\s\S]*?<\/li>/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = itemDateRegex.exec(sourceHtml)) !== null) {
+    yamatoEvents.push({
+      status: translateStatus(stripHtml(m[1])),
+      date: formatJpDate(stripHtml(m[2])),
+      branch: m[3] ? stripHtml(m[3]) : "",
+    });
+  }
+
+  if (!yamatoStatus && yamatoEvents.length > 0) {
+    yamatoStatus = yamatoEvents[yamatoEvents.length - 1].status;
+  }
+
+  return { yamatoTitle, yamatoStatus, yamatoNote, yamatoEvents };
 }
 
 export async function POST(request: NextRequest) {
@@ -55,109 +151,38 @@ export async function POST(request: NextRequest) {
       .or(`odp_odc_code.ilike.%${cleanNo}%,notes.ilike.%${cleanNo}%`)
       .limit(5);
 
-    // 2. Two-step live query to Kuroneko Yamato (GET timeid -> POST form)
-    let yamatoTitle: string | null = null;
-    let yamatoStatus: string | null = null;
-    let yamatoNote: string | null = null;
-    const yamatoEvents: { status: string; date: string; branch: string }[] = [];
+    // 2. Primary query: classic single-POST tneko CGI (no timeid/cookie session error!)
+    let parsed = {
+      yamatoTitle: null as string | null,
+      yamatoStatus: null as string | null,
+      yamatoNote: null as string | null,
+      yamatoEvents: [] as { status: string; date: string; branch: string }[],
+    };
     let fetchWarning: string | null = null;
 
     try {
-      const initRes = await fetch(YAMATO_TRACKING_URL, {
-        headers: { "User-Agent": BROWSER_UA },
-        signal: AbortSignal.timeout(10000),
+      const tnekoRes = await fetch(YAMATO_TNEKO_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": BROWSER_UA,
+          Origin: "https://toi.kuronekoyamato.co.jp",
+          Referer: YAMATO_TNEKO_URL,
+        },
+        body: `number00=1&number01=${cleanNo}`,
+        signal: AbortSignal.timeout(12000),
         cache: "no-store",
       });
 
-      const cookies =
-        typeof initRes.headers.getSetCookie === "function"
-          ? initRes.headers
-              .getSetCookie()
-              .map((c) => c.split(";")[0])
-              .join("; ")
-          : "";
-
-      const initHtml = await initRes.text();
-      const timeid = (initHtml.match(/name="timeid"\s+value="([^"]+)"/i) ?? [])[1];
-
-      if (!timeid) {
-        fetchWarning = `Sesi Kuroneko Yamato tidak tersedia (HTTP ${initRes.status}).`;
-      } else {
-        const formBody = new URLSearchParams({
-          timeid,
-          category: "0",
-          number01: cleanNo,
-        });
-
-        const res = await fetch(YAMATO_TRACKING_URL, {
-          method: "POST",
-          headers: {
-            "User-Agent": BROWSER_UA,
-            "Content-Type": "application/x-www-form-urlencoded",
-            Origin: "https://track.kuronekoyamato.co.jp",
-            Referer: YAMATO_TRACKING_URL,
-            ...(cookies ? { Cookie: cookies } : {}),
-          },
-          body: formBody.toString(),
-          signal: AbortSignal.timeout(12000),
-          cache: "no-store",
-        });
-
-        if (!res.ok) {
-          fetchWarning = `Server Kuroneko Yamato merespons HTTP ${res.status}.`;
-        } else {
-          const html = await res.text();
-
-          const titleMatch = html.match(
-            /<h3[^>]*class="[^"]*tracking-invoice-block-title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i
-          );
-          if (titleMatch) yamatoTitle = stripHtml(titleMatch[1]);
-
-          const stateMatch = html.match(
-            /<h4[^>]*class="[^"]*tracking-invoice-block-state-title[^"]*"[^>]*>([\s\S]*?)<\/h4>/i
-          );
-          if (stateMatch) yamatoStatus = stripHtml(stateMatch[1]);
-
-          const noteMatch = html.match(
-            /<div[^>]*class="[^"]*tracking-invoice-block-state-summary[^"]*"[^>]*>([\s\S]*?)<\/div>/i
-          );
-          if (noteMatch) {
-            const cleaned = stripHtml(noteMatch[1]);
-            if (cleaned) yamatoNote = cleaned;
-          }
-
-          // Primary parser: exact <li> inside tracking-invoice-block-detail
-          const detailBlockMatch = html.match(
-            /<div[^>]*class="[^"]*tracking-invoice-block-detail[^"]*"[^>]*>([\s\S]*?)<\/ol>/i
-          );
-          const sourceHtml = detailBlockMatch ? detailBlockMatch[1] : html;
-
-          const itemDateRegex =
-            /<li[^>]*>\s*<div[^>]*class="[^"]*item[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<div[^>]*class="[^"]*date[^"]*"[^>]*>([\s\S]*?)<\/div>(?:\s*<div[^>]*class="[^"]*(?:place|branch|name)[^"]*"[^>]*>([\s\S]*?)<\/div>)?[\s\S]*?<\/li>/gi;
-
-          let m: RegExpExecArray | null;
-          while ((m = itemDateRegex.exec(sourceHtml)) !== null) {
-            yamatoEvents.push({
-              status: stripHtml(m[1]),
-              date: stripHtml(m[2]),
-              branch: m[3] ? stripHtml(m[3]) : "",
-            });
-          }
-
-          // Secondary fallback: match summary anchor status (e.g., <a class="js-tracking-detail">...Delivered</a>)
-          if (!yamatoStatus) {
-            const summaryState = html.match(
-              /class="js-tracking-detail"[^>]*>([\s\S]*?)<\/a>/i
-            );
-            if (summaryState) {
-              yamatoStatus = stripHtml(summaryState[1]).replace(/^\d{1,2}\/\d{1,2}\s*/, "").trim();
-            }
-          }
-
-          if (!yamatoStatus && yamatoEvents.length === 0) {
-            fetchWarning = `Nomor resi belum terdaftar atau server Yamato membatasi akses otomatis (HTTP ${res.status}, len ${html.length}).`;
-          }
+      if (tnekoRes.ok) {
+        const html = await tnekoRes.text();
+        parsed = parseYamatoHtml(html);
+        if (!parsed.yamatoStatus && parsed.yamatoEvents.length === 0) {
+          fetchWarning =
+            "Nomor resi belum terdaftar di Kuroneko Yamato atau belum ada riwayat pengiriman.";
         }
+      } else {
+        fetchWarning = `Server Kuroneko Yamato merespons HTTP ${tnekoRes.status}.`;
       }
     } catch (err) {
       fetchWarning = `Gagal menghubungi server Kuroneko Yamato (${err instanceof Error ? err.message : "timeout"}).`;
@@ -166,11 +191,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       trackingNumber: cleanNo,
       formattedNumber: formatYamatoNumber(cleanNo),
-      yamatoTitle: yamatoTitle || `1st : ${formatYamatoNumber(cleanNo)}`,
-      yamatoStatus,
-      yamatoNote,
-      yamatoEvents,
-      officialUrl: YAMATO_TRACKING_URL,
+      yamatoTitle: `1st : ${formatYamatoNumber(cleanNo)}`,
+      yamatoStatus: parsed.yamatoStatus,
+      yamatoNote: parsed.yamatoNote,
+      yamatoEvents: parsed.yamatoEvents,
+      officialUrl: YAMATO_ENGLISH_URL,
       fetchWarning,
       customers: (matchedCustomers ?? []).map((c) => {
         const shipMatch = c.notes?.match(/Pengiriman:\s*([^|]+)/i);
