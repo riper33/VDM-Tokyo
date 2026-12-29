@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Wifi, Lock, Mail, Loader2 } from "lucide-react";
@@ -15,6 +15,22 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // If Supabase redirects an invite/reset email with #access_token=... to /login,
+  // immediately forward the full hash & query to /set-password so the user can set their password!
+  useEffect(() => {
+    const hash = window.location.hash || "";
+    const search = window.location.search || "";
+    if (
+      hash.includes("access_token=") ||
+      hash.includes("type=invite") ||
+      hash.includes("type=recovery") ||
+      search.includes("code=") ||
+      search.includes("token_hash=")
+    ) {
+      window.location.replace(`/set-password${search}${hash}`);
+    }
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

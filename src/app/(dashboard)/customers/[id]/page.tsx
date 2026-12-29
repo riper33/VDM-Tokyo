@@ -1,11 +1,16 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrencyIDR, formatDateTimeID } from "@/lib/utils";
+import { BackNavigationBar } from "@/components/customers/back-nav";
+import {
+  formatCurrencyJPY,
+  formatDateTimeID,
+  buildWhatsAppUrl,
+  splitCustomerCode,
+  extractBillingCycle,
+} from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -65,22 +70,25 @@ export default async function CustomerDetailPage({
       .limit(20),
   ]);
 
+  const { baseId, tag } = splitCustomerCode(customer.customer_code);
+  const waHref = buildWhatsAppUrl(customer.whatsapp_number);
+  const cycle = extractBillingCycle(customer.notes);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Link
-            href="/customers"
-            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-electric-700 hover:underline"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Kembali ke Daftar Pelanggan
-          </Link>
-          <div className="flex items-center gap-2">
+          <BackNavigationBar fallbackHref="/customers" label="Kembali" />
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold text-navy-900">
               {customer.full_name}
             </h2>
-            <Badge variant="navy">{customer.customer_code}</Badge>
+            <Badge variant="navy">{baseId}</Badge>
+            {tag && (
+              <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                {tag}
+              </span>
+            )}
             <Badge
               variant={
                 customer.customer_status === "ACTIVE" ? "success" : "warning"
@@ -102,11 +110,25 @@ export default async function CustomerDetailPage({
             <CardTitle className="text-sm">Kontak & Layanan</CardTitle>
           </CardHeader>
           <CardContent className="space-y-1.5 text-xs">
-            <p><span className="text-slate-500">WhatsApp:</span> {customer.whatsapp_number}</p>
-            <p><span className="text-slate-500">Wilayah:</span> {customer.area_zone ?? "—"}</p>
+            <p>
+              <span className="text-slate-500">WhatsApp:</span>{" "}
+              {waHref ? (
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-emerald-700 hover:underline"
+                >
+                  {customer.whatsapp_number}
+                </a>
+              ) : (
+                customer.whatsapp_number
+              )}
+            </p>
+            <p><span className="text-slate-500">Wilayah / Bulan:</span> {customer.area_zone ?? "—"}</p>
             <p><span className="text-slate-500">Paket:</span> {customer.package_name ?? "—"} ({customer.bandwidth_label ?? "—"})</p>
-            <p><span className="text-slate-500">Harga Bulanan:</span> <strong>{formatCurrencyIDR(customer.monthly_price)}</strong></p>
-            <p><span className="text-slate-500">Jatuh Tempo:</span> {customer.billing_due_day ? `Tgl ${customer.billing_due_day}` : "—"}</p>
+            <p><span className="text-slate-500">Harga Bulanan:</span> <strong>{formatCurrencyJPY(customer.monthly_price)}</strong></p>
+            <p><span className="text-slate-500">Jatuh Tempo:</span> {cycle ? `Siklus ${cycle}` : customer.billing_due_day ? `Tgl ${customer.billing_due_day}` : "—"}</p>
           </CardContent>
         </Card>
 
@@ -154,7 +176,7 @@ export default async function CustomerDetailPage({
                     <p className="text-slate-500">Jatuh tempo: {inv.due_date}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-semibold">{formatCurrencyIDR(inv.amount_due)}</p>
+                    <p className="font-semibold">{formatCurrencyJPY(inv.amount_due)}</p>
                     <Badge variant={inv.status === "PAID" ? "success" : inv.status === "OVERDUE" ? "danger" : "warning"}>
                       {inv.status}
                     </Badge>
@@ -181,7 +203,7 @@ export default async function CustomerDetailPage({
                     <p className="text-slate-500">{formatDateTimeID(p.payment_date)}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-semibold">{formatCurrencyIDR(p.amount)}</p>
+                    <p className="font-semibold">{formatCurrencyJPY(p.amount)}</p>
                     <Badge variant={p.verification_status === "VERIFIED" ? "success" : p.verification_status === "REJECTED" ? "danger" : "warning"}>
                       {p.verification_status}
                     </Badge>

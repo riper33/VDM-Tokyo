@@ -46,10 +46,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const origin =
-      request.headers.get("origin") ||
-      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://vdm-tokyo1.vercel.app");
-    const redirectTo = `${origin}/auth/callback?next=/set-password`;
+    const redirectTo = `https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password`;
 
     const { data: inviteData, error: inviteError } =
       await admin.auth.admin.inviteUserByEmail(email.trim().toLowerCase(), {

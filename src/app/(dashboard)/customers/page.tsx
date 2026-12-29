@@ -43,9 +43,10 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
 
   const supabase = await createClient();
 
+  const hasFilter = Boolean(q || status || payment || area || pkg);
   let query = supabase
     .from("customers")
-    .select("*", { count: "exact" })
+    .select("*", { count: hasFilter ? "exact" : "estimated" })
     .is("deleted_at", null);
 
   if (status) query = query.eq("customer_status", status);
