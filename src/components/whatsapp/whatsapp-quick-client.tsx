@@ -12,19 +12,19 @@ import {
   Search,
   Send,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { normalizeWhatsAppDigits, buildWhatsAppUrl } from "@/lib/utils";
+  normalizeWhatsAppDigits,
+  buildWhatsAppUrl,
+  splitCustomerCode,
+} from "@/lib/utils";
 
 export interface WaCustomerItem {
   id: string;
@@ -59,47 +59,49 @@ interface TemplateCategory {
 const TEMPLATE_CATEGORIES: TemplateCategory[] = [
   {
     key: "ALL",
-    label: "Semua UNPAID",
+    label: "Semua",
     badge: "Umum",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\nKami dari *VDM-Tokyo* mengingatkan pembayaran layanan internet paket *{{package_name}}* (ID: {{customer_code}}).\n\nMohon segera melakukan pembayaran agar layanan Anda tetap aktif. Jika sudah membayar, silakan abaikan pesan ini.\n\nTerima kasih.\nVDM-Tokyo Customer Service",
+      "Yth. {{customer_name}},\n\nKami dari *VDM-Tokyo* mengingatkan pembayaran layanan *{{package_name}}* (ID: {{customer_code}}).\n\nMohon segera melakukan pembayaran agar layanan tetap aktif. Terima kasih.",
   },
   {
     key: "D1_7",
     label: "1–7 Hari",
-    badge: "Pengingat Ramah",
+    badge: "Pengingat",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\nPengingat ramah dari *VDM-Tokyo*. Tagihan paket *{{package_name}}* (ID: {{customer_code}}) sudah berjalan {{days}} hari.\n\nMohon segera melakukan pembayaran agar koneksi tetap lancar. Terima kasih.\nVDM-Tokyo Customer Service",
+      "Yth. {{customer_name}},\n\nPengingat pembayaran layanan *{{package_name}}* (ID: {{customer_code}}) sudah berjalan {{days}} hari.\n\nMohon segera melakukan pembayaran agar koneksi tetap lancar. Terima kasih.",
   },
   {
     key: "D8_14",
     label: "8–14 Hari",
-    badge: "Pengingat Tagihan",
+    badge: "Tagihan",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\nKami dari *VDM-Tokyo* menginformasikan bahwa tagihan paket *{{package_name}}* (ID: {{customer_code}}) belum terverifikasi selama {{days}} hari.\n\nMohon segera konfirmasi pembayaran Anda. Terima kasih.\nVDM-Tokyo Customer Service",
+      "Yth. {{customer_name}},\n\nTagihan layanan *{{package_name}}* (ID: {{customer_code}}) belum terverifikasi selama {{days}} hari.\n\nMohon segera konfirmasi pembayaran Anda. Terima kasih.",
   },
   {
     key: "D15_30",
     label: "15–30 Hari",
     badge: "Peringatan",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\n*Peringatan Tunggakan VDM-Tokyo*\nPaket: {{package_name}} (ID: {{customer_code}})\nKeterlambatan: {{days}} hari.\n\nMohon segera menyelesaikan pembayaran untuk menghindari penonaktifan layanan sementara.\nVDM-Tokyo Customer Service",
+      "Yth. {{customer_name}},\n\n*Peringatan Tunggakan VDM-Tokyo*\nPaket: {{package_name}} (ID: {{customer_code}})\nKeterlambatan: {{days}} hari.\n\nMohon segera menyelesaikan pembayaran untuk menghindari penonaktifan layanan.",
   },
   {
     key: "D31_60",
     label: "31–60 Hari",
     badge: "Eskalasi",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\n*Pemberitahuan Eskalasi VDM-Tokyo*\nTagihan paket *{{package_name}}* (ID: {{customer_code}}) telah menunggak selama {{days}} hari.\n\nMohon segera menghubungi admin kami untuk penyelesaian atau penonaktifan layanan.\nVDM-Tokyo Customer Service",
+      "Yth. {{customer_name}},\n\n*Pemberitahuan Eskalasi VDM-Tokyo*\nTagihan *{{package_name}}* (ID: {{customer_code}}) telah menunggak {{days}} hari.\n\nMohon segera menghubungi admin kami untuk penyelesaian layanan.",
   },
   {
     key: "GT_60",
     label: "> 60 Hari",
     badge: "Tunggakan Berat",
     defaultTemplate:
-      "Yth. {{customer_name}},\n\n*Pemberitahuan Tunggakan Berat (> 60 Hari) — VDM-Tokyo*\nPaket: {{package_name}} (ID: {{customer_code}})\nPeriode order: {{area_zone}} ({{days}} hari).\n\nHarap segera konfirmasi pembayaran atau status layanan Anda kepada tim admin VDM-Tokyo. Terima kasih.",
+      "Yth. {{customer_name}},\n\n*Tunggakan > 60 Hari — VDM-Tokyo*\nPaket: {{package_name}} (ID: {{customer_code}})\nPeriode: {{area_zone}} ({{days}} hari).\n\nHarap segera konfirmasi pembayaran atau status layanan Anda kepada admin VDM-Tokyo.",
   },
 ];
+
+const PAGE_SIZE = 50;
 
 function renderTemplate(template: string, item: WaCustomerItem): string {
   return template
@@ -140,6 +142,7 @@ export function WhatsAppQuickClient({
   const [search, setSearch] = useState("");
   const [area, setArea] = useState(initialArea);
   const [pkg, setPkg] = useState(initialPkg);
+  const [page, setPage] = useState(1);
 
   const [templates, setTemplates] = useState<Record<CategoryKey, string>>(() =>
     TEMPLATE_CATEGORIES.reduce(
@@ -148,10 +151,7 @@ export function WhatsAppQuickClient({
     )
   );
 
-  // Track items opened via wa.me in current session
   const [openedIds, setOpenedIds] = useState<string[]>([]);
-
-  // Bulk queue modal state
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkIndex, setBulkIndex] = useState(0);
 
@@ -160,6 +160,7 @@ export function WhatsAppQuickClient({
     if (nextArea) params.set("area", nextArea);
     if (nextPkg) params.set("pkg", nextPkg);
     const qs = params.toString();
+    setPage(1);
     startTransition(() => {
       router.push(qs ? `/whatsapp?${qs}` : "/whatsapp");
     });
@@ -181,6 +182,13 @@ export function WhatsAppQuickClient({
       );
     });
   }, [items, category, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = useMemo(
+    () => filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filtered, currentPage]
+  );
 
   const sendableItems = useMemo(
     () =>
@@ -230,7 +238,7 @@ export function WhatsAppQuickClient({
 
   function startBulk() {
     if (sendableItems.length === 0) {
-      toast.error("Tidak ada pelanggan dengan nomor WA valid di kategori ini.");
+      toast.error("Tidak ada nomor WA valid di kategori ini.");
       return;
     }
     setBulkIndex(0);
@@ -240,18 +248,17 @@ export function WhatsAppQuickClient({
   const currentBulkItem = sendableItems[bulkIndex];
 
   return (
-    <div className="space-y-6">
-      {/* Header matching TEC Keuangan style */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">
-            WhatsApp Center
-          </h2>
+          <h2 className="text-xl font-bold text-navy-900">WhatsApp Center</h2>
           <p className="text-sm text-slate-500">
-            Kirim pengingat langsung via WhatsApp Web / Aplikasi{" "}
-            <strong>tanpa setup API</strong> · Total{" "}
-            {new Intl.NumberFormat("id-ID").format(totalUnpaidCount)} pelanggan
-            UNPAID (menampilkan {items.length} terbaru).
+            Total{" "}
+            <strong className="text-navy-900">
+              {new Intl.NumberFormat("id-ID").format(totalUnpaidCount)}
+            </strong>{" "}
+            pelanggan belum bayar
           </p>
         </div>
         <Button
@@ -260,7 +267,7 @@ export function WhatsAppQuickClient({
           className="bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
         >
           <Send className="h-4 w-4" />
-          Kirim WA Sekaligus ({sendableItems.length})
+          Kirim WA Sekaligus ({new Intl.NumberFormat("id-ID").format(sendableItems.length)})
         </Button>
       </div>
 
@@ -270,36 +277,33 @@ export function WhatsAppQuickClient({
           <button
             key={cat.key}
             type="button"
-            onClick={() => setCategory(cat.key)}
-            className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
+            onClick={() => {
+              setCategory(cat.key);
+              setPage(1);
+            }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
               category === cat.key
                 ? "bg-navy-900 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {cat.label} ({counts[cat.key]})
+            {cat.label} ({new Intl.NumberFormat("id-ID").format(counts[cat.key])})
           </button>
         ))}
       </div>
 
-      {/* Filters + Template Editor */}
+      {/* Template + Filters */}
       <div className="grid gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-7">
-          <CardHeader className="pb-3">
+          <CardHeader className="pb-2">
             <CardTitle className="text-sm">
-              Template Pesan —{" "}
+              Template —{" "}
               <span className="text-electric-600">
                 {TEMPLATE_CATEGORIES.find((c) => c.key === category)?.badge}
               </span>
             </CardTitle>
-            <CardDescription>
-              Variabel otomatis: <code>{"{{customer_name}}"}</code>,{" "}
-              <code>{"{{customer_code}}"}</code>,{" "}
-              <code>{"{{package_name}}"}</code>, <code>{"{{area_zone}}"}</code>,{" "}
-              <code>{"{{days}}"}</code>.
-            </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-1.5">
             <textarea
               rows={5}
               value={activeTemplate}
@@ -311,23 +315,27 @@ export function WhatsAppQuickClient({
               }
               className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800 focus:border-electric-500 focus:bg-white focus:outline-none"
             />
+            <p className="text-[11px] text-slate-400">
+              Tag: {"{{customer_name}}"} · {"{{customer_code}}"} ·{" "}
+              {"{{package_name}}"} · {"{{area_zone}}"} · {"{{days}}"}
+            </p>
           </CardContent>
         </Card>
 
         <Card className="lg:col-span-5">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm">Filter Daftar Pelanggan</CardTitle>
-            <CardDescription>
-              Pilih bulan order, paket, atau cari nama / nomor WA.
-            </CardDescription>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">Filter</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <Input
-                placeholder="Cari nama, SMARTPIT, WA..."
+                placeholder="Cari nama, ID, WA..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 className="pl-9"
               />
             </div>
@@ -340,7 +348,7 @@ export function WhatsAppQuickClient({
                 }}
                 className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700"
               >
-                <option value="">Semua Bulan Order</option>
+                <option value="">Semua Bulan</option>
                 {areaOptions.map((a) => (
                   <option key={a} value={a}>
                     {a}
@@ -366,39 +374,65 @@ export function WhatsAppQuickClient({
             {isPending && (
               <p className="flex items-center gap-1.5 text-xs text-electric-600">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Memuat ulang daftar...
+                Memuat...
               </p>
             )}
           </CardContent>
         </Card>
       </div>
 
-      {/* Customer Cards List (matching TEC Keuangan layout) */}
+      {/* Customer Cards List with Pagination */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MessageSquare className="h-4 w-4 text-emerald-600" />
-              Daftar Pelanggan Belum Bayar ({filtered.length})
-            </CardTitle>
-            <CardDescription>
-              {openedIds.length} pesan dibuka via WhatsApp pada sesi ini.
-            </CardDescription>
-          </div>
+        <CardHeader className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <MessageSquare className="h-4 w-4 text-emerald-600" />
+            Daftar Pelanggan ({new Intl.NumberFormat("id-ID").format(filtered.length)})
+            {openedIds.length > 0 && (
+              <span className="text-xs font-normal text-emerald-700">
+                · {openedIds.length} dibuka
+              </span>
+            )}
+          </CardTitle>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={currentPage <= 1}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-xs font-medium text-slate-600">
+                {currentPage} / {totalPages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage(currentPage + 1)}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
         </CardHeader>
-        <CardContent className="space-y-3">
-          {filtered.length === 0 ? (
+        <CardContent className="space-y-2.5">
+          {pageItems.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
-              Tidak ada pelanggan UNPAID pada filter / kategori ini.
+              Tidak ada pelanggan pada filter ini.
             </div>
           ) : (
-            filtered.map((item) => {
+            pageItems.map((item) => {
               const hasPhone = Boolean(formatWaPhone(item.whatsapp_number));
               const wasOpened = openedIds.includes(item.id);
+              const { baseId, tag } = splitCustomerCode(item.customer_code);
               return (
                 <div
                   key={item.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-200 sm:flex-row sm:items-center"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 transition hover:border-emerald-200 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -416,17 +450,24 @@ export function WhatsAppQuickClient({
                       >
                         {item.days_overdue} hari
                       </Badge>
+                      {tag && (
+                        <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          {tag}
+                        </span>
+                      )}
                       {wasOpened && (
                         <Badge variant="success">
                           <CheckCircle2 className="mr-1 h-3 w-3" />
-                          WA Dibuka
+                          Dibuka
                         </Badge>
                       )}
                     </div>
                     <p className="text-xs text-slate-500">
-                      <span className="font-mono">{item.customer_code}</span> ·{" "}
-                      {item.package_name ?? "—"} · {item.area_zone ?? "—"} · WA:{" "}
-                      <strong>{item.whatsapp_number}</strong>
+                      <span className="font-mono">{baseId}</span> ·{" "}
+                      {item.package_name ?? "—"} · {item.area_zone ?? "—"} ·{" "}
+                      <strong className="text-slate-700">
+                        {item.whatsapp_number}
+                      </strong>
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -457,19 +498,16 @@ export function WhatsAppQuickClient({
         </CardContent>
       </Card>
 
-      {/* Bulk Sequential Queue Modal */}
+      {/* Bulk Queue Modal */}
       {bulkOpen && currentBulkItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-navy-900">
-                  Kirim WA Sekaligus ({bulkIndex + 1} / {sendableItems.length})
+                  Antrean WA ({bulkIndex + 1} /{" "}
+                  {new Intl.NumberFormat("id-ID").format(sendableItems.length)})
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Klik &ldquo;Buka WA &amp; Lanjut&rdquo; untuk membuka WhatsApp Web
-                  satu per satu dengan pesan otomatis.
-                </p>
               </div>
               <button
                 type="button"
@@ -480,7 +518,6 @@ export function WhatsAppQuickClient({
               </button>
             </div>
 
-            {/* Progress bar */}
             <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className="h-full bg-emerald-500 transition-all"
@@ -495,7 +532,7 @@ export function WhatsAppQuickClient({
                 {currentBulkItem.full_name}
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
-                WA: <strong>{currentBulkItem.whatsapp_number}</strong> ·{" "}
+                {currentBulkItem.whatsapp_number} ·{" "}
                 {currentBulkItem.package_name ?? "—"} ·{" "}
                 {currentBulkItem.days_overdue} hari
               </p>
@@ -514,7 +551,7 @@ export function WhatsAppQuickClient({
                     setBulkIndex(bulkIndex + 1);
                   } else {
                     setBulkOpen(false);
-                    toast.success("Semua antrean WA selesai!");
+                    toast.success("Semua antrean selesai.");
                   }
                 }}
               >
@@ -541,7 +578,7 @@ export function WhatsAppQuickClient({
                       setBulkIndex(bulkIndex + 1);
                     } else {
                       setBulkOpen(false);
-                      toast.success("Seluruh antrean WA telah dibuka!");
+                      toast.success("Semua antrean telah dibuka.");
                     }
                   }}
                 >

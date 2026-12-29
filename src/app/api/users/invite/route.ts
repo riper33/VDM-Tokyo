@@ -8,6 +8,8 @@ const InviteSchema = z.object({
   email: z.string().email("Format email tidak valid"),
   full_name: z.string().min(2, "Nama minimal 2 karakter").max(120),
   role_id: z.string().uuid("Role wajib dipilih"),
+  mode: z.enum(["invite", "direct"]).default("invite"),
+  temp_password: z.string().min(8, "Password minimal 8 karakter").optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -29,7 +31,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { email, full_name, role_id } = parsed.data;
+    const { email, full_name, role_id, mode, temp_password } = parsed.data;
+    const normalizedEmail = email.trim().toLowerCase();
     const admin = createAdminClient();
 
     // Validate role exists
@@ -46,26 +49,63 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const redirectTo = `https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password`;
+    let userId: string;
+    let responseMessage: string;
 
-    const { data: inviteData, error: inviteError } =
-      await admin.auth.admin.inviteUserByEmail(email.trim().toLowerCase(), {
-        data: { full_name: full_name.trim() },
-        redirectTo,
-      });
+    if (mode === "direct") {
+      if (!temp_password || temp_password.length < 8) {
+        return NextResponse.json(
+          { error: "Password sementara minimal 8 karakter." },
+          { status: 400 }
+        );
+      }
 
-    if (inviteError || !inviteData?.user) {
-      return NextResponse.json(
-        {
-          error:
-            inviteError?.message ||
-            "Gagal mengirim email undangan. Pastikan email belum terdaftar.",
-        },
-        { status: 400 }
-      );
+      const { data: createdData, error: createError } =
+        await admin.auth.admin.createUser({
+          email: normalizedEmail,
+          password: temp_password,
+          email_confirm: true,
+          user_metadata: { full_name: full_name.trim() },
+        });
+
+      if (createError || !createdData?.user) {
+        return NextResponse.json(
+          {
+            error:
+              createError?.message ||
+              "Gagal membuat akun. Pastikan email belum terdaftar.",
+          },
+          { status: 400 }
+        );
+      }
+      userId = createdData.user.id;
+      responseMessage = `Akun ${normalizedEmail} berhasil dibuat langsung tanpa limit email.`;
+    } else {
+      const redirectTo = `https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password`;
+
+      const { data: inviteData, error: inviteError } =
+        await admin.auth.admin.inviteUserByEmail(normalizedEmail, {
+          data: { full_name: full_name.trim() },
+          redirectTo,
+        });
+
+      if (inviteError || !inviteData?.user) {
+        const isRateLimit =
+          (inviteError?.message ?? "").toLowerCase().includes("rate limit");
+        return NextResponse.json(
+          {
+            error: isRateLimit
+              ? "Batas pengiriman email bawaan Supabase tercapai (email rate limit exceeded). Gunakan opsi 'Buat Langsung (Password Sementara)' di bawah agar tetap bisa menambah user sekarang."
+              : inviteError?.message ||
+                "Gagal mengirim email undangan. Pastikan email belum terdaftar.",
+            rateLimited: isRateLimit,
+          },
+          { status: isRateLimit ? 429 : 400 }
+        );
+      }
+      userId = inviteData.user.id;
+      responseMessage = `Undangan setup password berhasil dikirim ke ${normalizedEmail}.`;
     }
-
-    const userId = inviteData.user.id;
 
     // Ensure profile & role are created immediately
     const { data: profile, error: profileError } = await admin
@@ -102,7 +142,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       profile,
-      message: `Undangan setup password berhasil dikirim ke ${email}.`,
+      message: responseMessage,
     });
   } catch (err) {
     return NextResponse.json(

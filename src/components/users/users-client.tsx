@@ -47,6 +47,8 @@ export function UsersClient({
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [roleId, setRoleId] = useState(roles.find((r) => r.code === "ADMIN")?.id ?? roles[0]?.id ?? "");
+  const [createMode, setCreateMode] = useState<"invite" | "direct">("invite");
+  const [tempPassword, setTempPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
@@ -61,17 +63,23 @@ export function UsersClient({
           email: email.trim(),
           full_name: fullName.trim(),
           role_id: roleId,
+          mode: createMode,
+          ...(createMode === "direct" ? { temp_password: tempPassword } : {}),
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        toast.error(json.error || "Gagal mengirim undangan.");
+        if (json.rateLimited) {
+          setCreateMode("direct");
+        }
+        toast.error(json.error || "Gagal menambahkan pengguna.");
         return;
       }
       setProfiles((prev) => [json.profile as ProfileItem, ...prev]);
-      toast.success(json.message || "Undangan setup password terkirim!");
+      toast.success(json.message || "Pengguna berhasil ditambahkan!");
       setFullName("");
       setEmail("");
+      setTempPassword("");
       setModalOpen(false);
     } catch {
       toast.error("Terjadi kesalahan koneksi.");
@@ -320,11 +328,30 @@ export function UsersClient({
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <p className="mb-4 rounded-lg bg-electric-50 p-3 text-xs text-electric-800">
-              Sistem akan mengirimkan email resmi dari Supabase berisi link{" "}
-              <strong>Setup Password</strong> agar pengguna dapat membuat password
-              sendiri sebelum login.
-            </p>
+            <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setCreateMode("invite")}
+                className={`rounded-md py-1.5 transition ${
+                  createMode === "invite"
+                    ? "bg-white text-navy-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Kirim Email Undangan
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateMode("direct")}
+                className={`rounded-md py-1.5 transition ${
+                  createMode === "direct"
+                    ? "bg-white text-navy-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Buat Langsung
+              </button>
+            </div>
             <form onSubmit={handleInvite} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="invite-name">Nama Lengkap</Label>
@@ -363,6 +390,23 @@ export function UsersClient({
                   ))}
                 </select>
               </div>
+              {createMode === "direct" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="temp-password">Password Sementara</Label>
+                  <Input
+                    id="temp-password"
+                    type="password"
+                    placeholder="Minimal 8 karakter"
+                    value={tempPassword}
+                    onChange={(e) => setTempPassword(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Aktif instan tanpa batas email. User bisa langsung login lalu ganti password kapan saja.
+                  </p>
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <Button
                   type="button"
@@ -373,7 +417,7 @@ export function UsersClient({
                 </Button>
                 <Button type="submit" variant="electric" disabled={saving}>
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Kirim Undangan Email
+                  {createMode === "direct" ? "Buat Akun" : "Kirim Undangan"}
                 </Button>
               </div>
             </form>

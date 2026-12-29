@@ -27,36 +27,59 @@ export default async function WhatsAppPage({
 
   const supabase = await createClient();
 
-  let custQuery = supabase
-    .from("customers")
-    .select(
-      "id, customer_code, full_name, whatsapp_number, package_name, area_zone, installation_date, billing_due_day, payment_status, monthly_price, whatsapp_opt_out",
-      { count: "exact" }
-    )
-    .is("deleted_at", null)
-    .eq("customer_status", "ACTIVE")
-    .in("payment_status", ["UNPAID", "OVERDUE"]);
+  // Paginate through ALL UNPAID/OVERDUE active customers (past Supabase 1,000-row cap)
+  // using lightweight columns so category counts (15-30, 31-60, >60 days) are 100% real!
+  const allCustomers: {
+    id: string;
+    customer_code: string;
+    full_name: string;
+    whatsapp_number: string;
+    package_name: string | null;
+    area_zone: string | null;
+    installation_date: string | null;
+    billing_due_day: number | null;
+    payment_status: string;
+    monthly_price: number;
+    whatsapp_opt_out: boolean;
+  }[] = [];
 
-  if (area) custQuery = custQuery.eq("area_zone", area);
-  if (pkg) custQuery = custQuery.eq("package_name", pkg);
+  const CHUNK = 1000;
+  let offset = 0;
+  while (offset < 10000) {
+    let q = supabase
+      .from("customers")
+      .select(
+        "id, customer_code, full_name, whatsapp_number, package_name, area_zone, installation_date, billing_due_day, payment_status, monthly_price, whatsapp_opt_out"
+      )
+      .is("deleted_at", null)
+      .eq("customer_status", "ACTIVE")
+      .in("payment_status", ["UNPAID", "OVERDUE"])
+      .order("installation_date", { ascending: false, nullsFirst: false })
+      .range(offset, offset + CHUNK - 1);
 
-  const [{ data: customers, count }, { data: areaRows }, { data: pkgRows }] =
-    await Promise.all([
-      custQuery
-        .order("installation_date", { ascending: false, nullsFirst: false })
-        .limit(200),
-      supabase
-        .from("v_customer_area_options" as never)
-        .select("area_zone")
-        .limit(40),
-      supabase
-        .from("v_package_distribution" as never)
-        .select("package_name")
-        .limit(30),
-    ]);
+    if (area) q = q.eq("area_zone", area);
+    if (pkg) q = q.eq("package_name", pkg);
+
+    const { data } = await q;
+    if (!data || data.length === 0) break;
+    allCustomers.push(...data);
+    if (data.length < CHUNK) break;
+    offset += CHUNK;
+  }
+
+  const [{ data: areaRows }, { data: pkgRows }] = await Promise.all([
+    supabase
+      .from("v_customer_area_options" as never)
+      .select("area_zone")
+      .limit(40),
+    supabase
+      .from("v_package_distribution" as never)
+      .select("package_name")
+      .limit(30),
+  ]);
 
   const today = Date.now();
-  const items: WaCustomerItem[] = (customers ?? []).map((c) => {
+  const items: WaCustomerItem[] = allCustomers.map((c) => {
     const dt = c.installation_date ? new Date(c.installation_date) : null;
     const daysSinceOrder = dt
       ? Math.max(0, Math.floor((today - dt.getTime()) / 86_400_000))
@@ -87,7 +110,7 @@ export default async function WhatsAppPage({
   return (
     <WhatsAppQuickClient
       items={items}
-      totalUnpaidCount={count ?? items.length}
+      totalUnpaidCount={items.length}
       areaOptions={areaOptions}
       packageOptions={packageOptions}
       initialArea={area}
