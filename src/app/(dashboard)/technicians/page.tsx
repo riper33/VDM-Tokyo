@@ -27,7 +27,10 @@ export default async function TechniciansPage() {
     { data: orders },
     { data: roleSetting },
     { data: roles },
+    { data: permissions },
+    { data: rolePerms },
     { data: profiles },
+    { data: userOverrides },
     { data: authUsersRes },
   ] = await Promise.all([
     supabase
@@ -42,9 +45,14 @@ export default async function TechniciansPage() {
       .eq("setting_key", "admin_staff_roles")
       .maybeSingle(),
     admin.from("roles").select("id, code, name").order("code"),
+    admin.from("permissions").select("id, code, module, description").order("code"),
+    admin.from("role_permissions").select("role_id, permission_id"),
     admin
       .from("profiles")
       .select("id, email, full_name, role_id, is_active, account_status, last_login_at, roles ( id, code, name )" as never),
+    admin
+      .from("user_permission_overrides" as never)
+      .select("user_id, permission_id, granted"),
     admin.auth.admin.listUsers({ perPage: 200 }),
   ]);
 
@@ -81,6 +89,7 @@ export default async function TechniciansPage() {
   const profileByEmail = new Map<
     string,
     {
+      id: string;
       email: string;
       role_id: string | null;
       role_name: string | null;
@@ -91,6 +100,7 @@ export default async function TechniciansPage() {
   >();
   for (const p of profileList) {
     profileByEmail.set(p.email.toLowerCase(), {
+      id: p.id,
       email: p.email,
       role_id: p.role_id,
       role_name: p.roles?.name ?? null,
@@ -98,6 +108,22 @@ export default async function TechniciansPage() {
       account_status: p.account_status ?? (p.is_active ? "ACTIVE" : "INACTIVE"),
       last_login_at: lastSignInMap.get(p.id) ?? p.last_login_at ?? null,
     });
+  }
+
+  const rolePermMap: Record<string, string[]> = {};
+  for (const rp of rolePerms ?? []) {
+    if (!rolePermMap[rp.role_id]) rolePermMap[rp.role_id] = [];
+    rolePermMap[rp.role_id].push(rp.permission_id);
+  }
+
+  const userOverrideMap: Record<string, Record<string, boolean>> = {};
+  for (const ov of (userOverrides ?? []) as unknown as {
+    user_id: string;
+    permission_id: string;
+    granted: boolean;
+  }[]) {
+    if (!userOverrideMap[ov.user_id]) userOverrideMap[ov.user_id] = {};
+    userOverrideMap[ov.user_id][ov.permission_id] = ov.granted;
   }
 
   const countMap = new Map<string, number>();
@@ -113,6 +139,7 @@ export default async function TechniciansPage() {
     return {
       ...t,
       email: meta.email ?? null,
+      profile_id: prof?.id ?? null,
       role_id: prof?.role_id ?? meta.role_id ?? null,
       role_label: prof?.role_name ?? meta.role_label ?? "Staff (Read Only)",
       has_login_account: Boolean(prof),
@@ -159,6 +186,9 @@ export default async function TechniciansPage() {
     <TechniciansClient
       technicians={[...dbStaff, ...defaultStaff]}
       roles={roles ?? []}
+      permissions={permissions ?? []}
+      rolePermMap={rolePermMap}
+      userOverrideMap={userOverrideMap}
       canWrite={
         hasPermission(session, "technicians.write") ||
         session.roleCode === "SUPER_ADMIN"

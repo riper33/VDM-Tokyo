@@ -12,6 +12,14 @@ const UpdateStaffSchema = z.object({
   role_id: z.string().uuid().or(z.literal("")).optional(),
   role_label: z.string().trim().max(60).optional(),
   temp_password: z.string().min(8, "Password minimal 8 karakter").or(z.literal("")).optional(),
+  permission_overrides: z
+    .array(
+      z.object({
+        permission_id: z.string().uuid(),
+        granted: z.boolean(),
+      })
+    )
+    .optional(),
   whatsapp_number: z.string().trim().max(50).default("—"),
   work_area: z.string().trim().max(120).optional().nullable(),
   work_schedule: z.string().trim().max(120).optional().nullable(),
@@ -44,7 +52,7 @@ export async function PATCH(
       );
     }
 
-    const { email, role_id, role_label, temp_password, ...staffData } = parsed.data;
+    const { email, role_id, role_label, temp_password, permission_overrides, ...staffData } = parsed.data;
     const cleanEmail = (email ?? "").trim().toLowerCase();
     const admin = createAdminClient();
 
@@ -105,6 +113,7 @@ export async function PATCH(
       }
     }
 
+    let targetUserId: string | null = null;
     if (cleanEmail) {
       const { data: existingProfile } = await admin
         .from("profiles")
@@ -113,6 +122,7 @@ export async function PATCH(
         .maybeSingle();
 
       if (existingProfile) {
+        targetUserId = existingProfile.id;
         // Update existing user profile & role directly
         await admin
           .from("profiles")
@@ -120,11 +130,17 @@ export async function PATCH(
             full_name: staffData.full_name,
             ...(role_id ? { role_id } : {}),
             is_active: staffData.status === "ACTIVE",
-          })
+            account_status: staffData.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+          } as never)
           .eq("id", existingProfile.id);
+        if (temp_password && temp_password.length >= 8) {
+          await admin.auth.admin.updateUserById(existingProfile.id, {
+            password: temp_password,
+          });
+        }
         accountMessage = ` Terhubung dengan akun login ${cleanEmail}.`;
       } else if (role_id && temp_password && temp_password.length >= 8) {
-        // Create new login account immediately (bypasses email rate limit!)
+        // Create new login account directly with password (no email invite needed)
         const { data: created, error: createErr } =
           await admin.auth.admin.createUser({
             email: cleanEmail,
@@ -138,14 +154,17 @@ export async function PATCH(
             { status: 400 }
           );
         }
+        targetUserId = created.user.id;
         await admin.from("profiles").upsert(
           {
             id: created.user.id,
             email: cleanEmail,
             full_name: staffData.full_name,
             role_id,
+            account_type: "STAFF",
+            account_status: staffData.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
             is_active: staffData.status === "ACTIVE",
-          },
+          } as never,
           { onConflict: "id" }
         );
         await writeAuditLog({
@@ -157,33 +176,30 @@ export async function PATCH(
           newValue: { email: cleanEmail, full_name: staffData.full_name, role: resolvedRoleLabel },
         });
         accountMessage = ` Akun login ${cleanEmail} berhasil dibuat.`;
-      } else if (role_id) {
-        // Send email invite if no temp password was provided
-        const { data: inviteData, error: inviteErr } =
-          await admin.auth.admin.inviteUserByEmail(cleanEmail, {
-            data: { full_name: staffData.full_name },
-            redirectTo: "https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password",
-          });
-        if (!inviteErr && inviteData?.user) {
-          await admin.from("profiles").upsert(
-            {
-              id: inviteData.user.id,
-              email: cleanEmail,
-              full_name: staffData.full_name,
-              role_id,
-              is_active: staffData.status === "ACTIVE",
-            },
-            { onConflict: "id" }
-          );
-          accountMessage = ` Email undangan login dikirim ke ${cleanEmail}.`;
-        } else if (inviteErr) {
-          return NextResponse.json(
-            {
-              error: `Data staf tersimpan, tetapi gagal kirim email undangan: ${inviteErr.message}. Isi Password Sementara (min 8 karakter) untuk membuat akun langsung.`,
-            },
-            { status: 400 }
-          );
-        }
+      } else if (role_id && !existingProfile) {
+        return NextResponse.json(
+          {
+            error: "Isi Password Awal (minimal 8 karakter) untuk membuat akun login baru.",
+          },
+          { status: 400 }
+        );
+      }
+
+      // Save per-user ON/OFF permission switches immediately
+      if (targetUserId && permission_overrides && permission_overrides.length > 0) {
+        await admin
+          .from("user_permission_overrides" as never)
+          .delete()
+          .eq("user_id", targetUserId);
+        await admin.from("user_permission_overrides" as never).insert(
+          permission_overrides.map((ov) => ({
+            user_id: targetUserId!,
+            permission_id: ov.permission_id,
+            granted: ov.granted,
+            updated_by: session.userId,
+            updated_at: new Date().toISOString(),
+          })) as never
+        );
       }
     }
 

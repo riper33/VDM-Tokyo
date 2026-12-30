@@ -8,12 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ToggleSwitch } from "@/components/ui/switch";
 import { formatDateTimeID } from "@/lib/utils";
 
 interface RoleOption {
   id: string;
   code: string;
   name: string;
+}
+
+interface PermissionOption {
+  id: string;
+  code: string;
+  module: string;
+  description: string | null;
 }
 
 interface TechRow {
@@ -25,6 +33,7 @@ interface TechRow {
   status: string;
   work_schedule: string | null;
   email?: string | null;
+  profile_id?: string | null;
   role_id?: string | null;
   role_label?: string;
   has_login_account?: boolean;
@@ -49,10 +58,16 @@ const EMPTY_FORM = {
 export function TechniciansClient({
   technicians,
   roles,
+  permissions,
+  rolePermMap,
+  userOverrideMap,
   canWrite,
 }: {
   technicians: TechRow[];
   roles: RoleOption[];
+  permissions: PermissionOption[];
+  rolePermMap: Record<string, string[]>;
+  userOverrideMap: Record<string, Record<string, boolean>>;
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -60,14 +75,30 @@ export function TechniciansClient({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [permToggles, setPermToggles] = useState<Record<string, boolean>>({});
+
+  function buildInitialPerms(roleId: string, profileId?: string | null): Record<string, boolean> {
+    const result: Record<string, boolean> = {};
+    const defaults = new Set(rolePermMap[roleId] ?? []);
+    const overrides = profileId ? userOverrideMap[profileId] ?? {} : {};
+    for (const p of permissions) {
+      result[p.id] = p.id in overrides ? overrides[p.id] : defaults.has(p.id);
+    }
+    return result;
+  }
 
   function openCreate() {
     setEditingId(null);
+    const defaultRole =
+      roles.find((r) => r.code === "STAFF_VIEWER") ??
+      roles.find((r) => r.code === "ADMIN") ??
+      roles[0];
     setForm({
       ...EMPTY_FORM,
-      role_id: roles.find((r) => r.code === "ADMIN")?.id ?? roles[0]?.id ?? "",
-      role_label: roles.find((r) => r.code === "ADMIN")?.name ?? "Admin",
+      role_id: defaultRole?.id ?? "",
+      role_label: defaultRole?.name ?? "Staff (Read Only)",
     });
+    setPermToggles(buildInitialPerms(defaultRole?.id ?? ""));
     setOpen(true);
   }
 
@@ -76,19 +107,21 @@ export function TechniciansClient({
     const matchedRole =
       roles.find((r) => r.id === t.role_id) ??
       roles.find((r) => r.name.toLowerCase() === (t.role_label ?? "").toLowerCase()) ??
+      roles.find((r) => r.code === "STAFF_VIEWER") ??
       roles.find((r) => r.code === "ADMIN");
     setForm({
       technician_code: t.technician_code,
       full_name: t.full_name,
       email: t.email ?? "",
       role_id: matchedRole?.id ?? "",
-      role_label: matchedRole?.name ?? t.role_label ?? "Admin Remote",
+      role_label: matchedRole?.name ?? t.role_label ?? "Staff (Read Only)",
       temp_password: "",
       whatsapp_number: t.whatsapp_number === "—" ? "" : t.whatsapp_number,
       work_area: t.work_area ?? "",
       status: t.status,
       work_schedule: t.work_schedule ?? "",
     });
+    setPermToggles(buildInitialPerms(matchedRole?.id ?? "", t.profile_id));
     setOpen(true);
   }
 
@@ -96,12 +129,16 @@ export function TechniciansClient({
     e.preventDefault();
     setSaving(true);
     try {
+      const permission_overrides = permissions.map((p) => ({
+        permission_id: p.id,
+        granted: Boolean(permToggles[p.id]),
+      }));
       const url = editingId ? `/api/technicians/${editingId}` : "/api/technicians";
       const method = editingId ? "PATCH" : "POST";
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, permission_overrides }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -248,7 +285,7 @@ export function TechniciansClient({
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-navy-900">
                 {editingId ? "Edit Admin Staf & Akses Login" : "Tambah Admin Staf"}
@@ -322,6 +359,7 @@ export function TechniciansClient({
                         role_id: e.target.value,
                         role_label: picked?.name ?? form.role_label,
                       });
+                      setPermToggles(buildInitialPerms(e.target.value));
                     }}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
                   >
@@ -334,15 +372,56 @@ export function TechniciansClient({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <Label>Password Awal (Opsional, min. 8 karakter)</Label>
+                  <Label>Password Awal (min. 8 karakter)</Label>
                   <Input
                     type="password"
                     value={form.temp_password}
                     onChange={(e) =>
                       setForm({ ...form, temp_password: e.target.value })
                     }
-                    placeholder="Isi untuk buat akun langsung tanpa email limit"
+                    placeholder="Wajib untuk akun baru"
                   />
+                </div>
+              </div>
+
+              {/* Custom ON/OFF Permission Switches */}
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                  Atur Hak Akses Khusus (ON / OFF)
+                </p>
+                <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+                  {permissions.map((perm) => {
+                    const isOn = Boolean(permToggles[perm.id]);
+                    return (
+                      <div
+                        key={perm.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                          isOn
+                            ? "border-emerald-200 bg-emerald-50/50"
+                            : "border-slate-200 bg-white"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] font-semibold text-navy-900">
+                            {perm.code}
+                          </p>
+                          <p className="truncate text-[10px] text-slate-500">
+                            {perm.description}
+                          </p>
+                        </div>
+                        <ToggleSwitch
+                          checked={isOn}
+                          label={perm.code}
+                          onChange={(next) =>
+                            setPermToggles((prev) => ({
+                              ...prev,
+                              [perm.id]: next,
+                            }))
+                          }
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

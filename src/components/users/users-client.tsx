@@ -17,13 +17,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ToggleSwitch } from "@/components/ui/switch";
 import { formatDateTimeID } from "@/lib/utils";
 
 interface RoleItem {
@@ -82,7 +77,6 @@ export function UsersClient({
       roles[0]?.id ??
       ""
   );
-  const [createMode, setCreateMode] = useState<"direct" | "invite">("direct");
   const [tempPassword, setTempPassword] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -91,23 +85,23 @@ export function UsersClient({
   const [newPassword, setNewPassword] = useState("");
   const [savingPw, setSavingPw] = useState(false);
 
-  // Permission Override Modal
+  // Permission Override Modal (simple ON/OFF toggle switches per user)
   const [permUser, setPermUser] = useState<ProfileItem | null>(null);
-  const [permOverrides, setPermOverrides] = useState<Record<string, "default" | "allow" | "deny">>({});
+  const [permState, setPermState] = useState<Record<string, boolean>>({});
   const [loadingPerms, setLoadingPerms] = useState(false);
   const [savingPerms, setSavingPerms] = useState(false);
 
-  function openCreatePreset(type: "STAFF" | "AFFILIATE" | "SYSTEM") {
-    setAccountType(type);
-    const defaultRoleCode =
-      type === "STAFF" ? "STAFF_VIEWER" : type === "AFFILIATE" ? "AFFILIATE_VIEWER" : "ADMIN";
-    const found = roles.find((r) => r.code === defaultRoleCode) ?? roles[0];
+  function openCreateModal() {
+    setAccountType("STAFF");
+    const found =
+      roles.find((r) => r.code === "STAFF_VIEWER") ??
+      roles.find((r) => r.code === "ADMIN") ??
+      roles[0];
     if (found) setRoleId(found.id);
     setFullName("");
     setUsername("");
     setEmail("");
     setTempPassword("");
-    setCreateMode("direct");
     setModalOpen(true);
   }
 
@@ -124,13 +118,12 @@ export function UsersClient({
           full_name: fullName.trim(),
           role_id: roleId,
           account_type: accountType,
-          mode: createMode,
-          ...(createMode === "direct" ? { temp_password: tempPassword } : {}),
+          mode: "direct",
+          temp_password: tempPassword,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        if (json.rateLimited) setCreateMode("direct");
         toast.error(json.error || "Gagal menambahkan pengguna.");
         return;
       }
@@ -231,20 +224,25 @@ export function UsersClient({
   async function openPermissionsModal(p: ProfileItem) {
     setPermUser(p);
     setLoadingPerms(true);
-    const initial: Record<string, "default" | "allow" | "deny"> = {};
+    const initial: Record<string, boolean> = {};
     permissions.forEach((perm) => {
-      initial[perm.id] = "default";
+      initial[perm.id] = false;
     });
     try {
       const res = await fetch(`/api/users/${p.id}`);
       const json = await res.json();
+      if (res.ok && Array.isArray(json.effectivePermissionIds)) {
+        for (const pid of json.effectivePermissionIds as string[]) {
+          initial[pid] = true;
+        }
+      }
       if (res.ok && Array.isArray(json.overrides)) {
         for (const ov of json.overrides as { permission_id: string; granted: boolean }[]) {
-          initial[ov.permission_id] = ov.granted ? "allow" : "deny";
+          initial[ov.permission_id] = ov.granted;
         }
       }
     } finally {
-      setPermOverrides(initial);
+      setPermState(initial);
       setLoadingPerms(false);
     }
   }
@@ -253,12 +251,11 @@ export function UsersClient({
     if (!permUser) return;
     setSavingPerms(true);
     try {
-      const overrides = Object.entries(permOverrides)
-        .filter(([, state]) => state !== "default")
-        .map(([permission_id, state]) => ({
-          permission_id,
-          granted: state === "allow",
-        }));
+      // Save explicit ON/OFF state for every permission so this user's access is fully custom
+      const overrides = permissions.map((perm) => ({
+        permission_id: perm.id,
+        granted: Boolean(permState[perm.id]),
+      }));
 
       const res = await fetch(`/api/users/${permUser.id}`, {
         method: "PATCH",
@@ -318,20 +315,10 @@ export function UsersClient({
             Kontrol penuh Super Admin atas akun Staff, Affiliate, role RBAC, permission, dan pemblokiran.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => openCreatePreset("STAFF")}>
-            <UserPlus className="h-4 w-4" />
-            + Akun Staff
-          </Button>
-          <Button variant="outline" onClick={() => openCreatePreset("AFFILIATE")}>
-            <UserPlus className="h-4 w-4" />
-            + Akun Affiliate
-          </Button>
-          <Button variant="electric" onClick={() => openCreatePreset("SYSTEM")}>
-            <UserPlus className="h-4 w-4" />
-            Tambah User
-          </Button>
-        </div>
+        <Button variant="electric" onClick={openCreateModal}>
+          <UserPlus className="h-4 w-4" />
+          Tambah User
+        </Button>
       </div>
 
       {/* Security Policy */}
@@ -526,7 +513,7 @@ export function UsersClient({
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-navy-900">
-                Tambah Akun ({accountType})
+                Tambah Pengguna Baru
               </h3>
               <button
                 type="button"
@@ -534,22 +521,6 @@ export function UsersClient({
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setCreateMode("direct")}
-                className={`rounded-md py-1.5 transition ${createMode === "direct" ? "bg-white text-navy-900 shadow-sm" : "text-slate-500"}`}
-              >
-                Password Awal
-              </button>
-              <button
-                type="button"
-                onClick={() => setCreateMode("invite")}
-                className={`rounded-md py-1.5 transition ${createMode === "invite" ? "bg-white text-navy-900 shadow-sm" : "text-slate-500"}`}
-              >
-                Email Undangan
               </button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
@@ -596,24 +567,22 @@ export function UsersClient({
                   </select>
                 </div>
               </div>
-              {createMode === "direct" && (
-                <div className="space-y-1">
-                  <Label>Password Awal (min. 8 karakter) *</Label>
-                  <Input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={tempPassword}
-                    onChange={(e) => setTempPassword(e.target.value)}
-                    placeholder="Minimal 8 karakter"
-                  />
-                </div>
-              )}
+              <div className="space-y-1">
+                <Label>Password Awal (min. 8 karakter) *</Label>
+                <Input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={tempPassword}
+                  onChange={(e) => setTempPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Batal</Button>
                 <Button type="submit" variant="electric" disabled={saving}>
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {createMode === "direct" ? "Buat Akun" : "Kirim Undangan"}
+                  Buat Akun
                 </Button>
               </div>
             </form>
@@ -680,31 +649,34 @@ export function UsersClient({
               </div>
             ) : (
               <div className="flex-1 space-y-2 overflow-y-auto pr-1">
-                {permissions.map((perm) => (
-                  <div
-                    key={perm.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-mono font-semibold text-navy-900">{perm.code}</p>
-                      <p className="truncate text-[11px] text-slate-500">{perm.description}</p>
-                    </div>
-                    <select
-                      value={permOverrides[perm.id] ?? "default"}
-                      onChange={(e) =>
-                        setPermOverrides((prev) => ({
-                          ...prev,
-                          [perm.id]: e.target.value as "default" | "allow" | "deny",
-                        }))
-                      }
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs"
+                {permissions.map((perm) => {
+                  const isOn = Boolean(permState[perm.id]);
+                  return (
+                    <div
+                      key={perm.id}
+                      className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-xs transition ${
+                        isOn
+                          ? "border-emerald-200 bg-emerald-50/40"
+                          : "border-slate-200 bg-white"
+                      }`}
                     >
-                      <option value="default">Ikuti Role</option>
-                      <option value="allow">Izinkan (+)</option>
-                      <option value="deny">Tolak (-)</option>
-                    </select>
-                  </div>
-                ))}
+                      <div className="min-w-0">
+                        <p className="font-mono font-semibold text-navy-900">{perm.code}</p>
+                        <p className="truncate text-[11px] text-slate-500">{perm.description}</p>
+                      </div>
+                      <ToggleSwitch
+                        checked={isOn}
+                        label={perm.code}
+                        onChange={(next) =>
+                          setPermState((prev) => ({
+                            ...prev,
+                            [perm.id]: next,
+                          }))
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
             <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">

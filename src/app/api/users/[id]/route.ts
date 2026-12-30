@@ -48,12 +48,28 @@ export async function GET(
 
     const { id } = await context.params;
     const admin = createAdminClient();
-    const { data: overrides } = await admin
-      .from("user_permission_overrides" as never)
-      .select("permission_id, granted")
-      .eq("user_id", id);
+    const [{ data: profile }, { data: overrides }] = await Promise.all([
+      admin.from("profiles").select("role_id").eq("id", id).maybeSingle(),
+      admin
+        .from("user_permission_overrides" as never)
+        .select("permission_id, granted")
+        .eq("user_id", id),
+    ]);
 
-    return NextResponse.json({ ok: true, overrides: overrides ?? [] });
+    let effectivePermissionIds: string[] = [];
+    if (profile?.role_id) {
+      const { data: rolePerms } = await admin
+        .from("role_permissions")
+        .select("permission_id")
+        .eq("role_id", profile.role_id);
+      effectivePermissionIds = (rolePerms ?? []).map((rp) => rp.permission_id);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      effectivePermissionIds,
+      overrides: overrides ?? [],
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Gagal memuat permission." },
