@@ -2,6 +2,11 @@ import { redirect } from "next/navigation";
 import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ChatRoomClient } from "@/components/chat/chat-room-client";
+import {
+  DEFAULT_CHAT_ROOMS,
+  type ChatMessage,
+  type ChatRoomMeta,
+} from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
 
@@ -17,38 +22,32 @@ export default async function ChatPage() {
   }
 
   const admin = createAdminClient();
-  const { data } = await admin
-    .from("system_settings")
-    .select("value")
-    .eq("setting_key", "team_chat_room:general")
-    .maybeSingle();
+  const [{ data: roomSetting }, { data: msgSetting }] = await Promise.all([
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", "team_chat_rooms")
+      .maybeSingle(),
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", "team_chat_room:general")
+      .maybeSingle(),
+  ]);
 
-  const initialMessages = Array.isArray(data?.value)
-    ? (data.value as unknown as {
-        id: string;
-        room: string;
-        sender_id: string;
-        sender_name: string;
-        sender_role: string;
-        text: string;
-        created_at: string;
-        attachments?: {
-          customer_id: string;
-          customer_code: string;
-          full_name: string;
-          package_name: string | null;
-          area_zone: string | null;
-          customer_status: string;
-          payment_status: string;
-          tracking_number: string | null;
-          sheet_status: string | null;
-        }[];
-      }[])
+  const customRooms = Array.isArray(roomSetting?.value)
+    ? (roomSetting.value as unknown as ChatRoomMeta[])
+    : [];
+
+  const initialMessages = Array.isArray(msgSetting?.value)
+    ? (msgSetting.value as unknown as ChatMessage[])
     : [];
 
   return (
     <ChatRoomClient
       currentUserId={session.userId}
+      currentRoleCode={session.roleCode}
+      initialRooms={[...DEFAULT_CHAT_ROOMS, ...customRooms]}
       initialRoom="general"
       initialMessages={initialMessages}
     />

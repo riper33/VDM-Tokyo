@@ -2,47 +2,30 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { ChatAttachment, ChatMessage } from "@/lib/chat/types";
 import type { Json } from "@/types/database";
 
-const ALLOWED_ROOMS = new Set(["general", "admin-remote", "affiliate"]);
-const MAX_MESSAGES = 200;
-
-export interface ChatAttachment {
-  customer_id: string;
-  customer_code: string;
-  full_name: string;
-  package_name: string | null;
-  area_zone: string | null;
-  customer_status: string;
-  payment_status: string;
-  tracking_number: string | null;
-  sheet_status: string | null;
-}
-
-export interface ChatMessage {
-  id: string;
-  room: string;
-  sender_id: string;
-  sender_name: string;
-  sender_role: string;
-  text: string;
-  created_at: string;
-  attachments?: ChatAttachment[];
-}
+const MAX_MESSAGES = 300;
+const ROOM_KEY_REGEX = /^[a-z0-9][a-z0-9-]{0,48}$/;
 
 const SendSchema = z.object({
-  room: z.enum(["general", "admin-remote", "affiliate"]),
+  room: z.string().trim().regex(ROOM_KEY_REGEX, "Room tidak valid."),
   text: z.string().trim().min(1, "Pesan tidak boleh kosong.").max(2000),
+  reply_to: z
+    .object({
+      id: z.string().min(1),
+      sender_name: z.string().min(1),
+      text: z.string(),
+      created_at: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 function settingKeyForRoom(room: string): string {
   return `team_chat_room:${room}`;
 }
 
-/**
- * Extracts potential SMARTPIT IDs or Yamato tracking numbers from a chat message
- * (supports plain digits like 2082754527642 and hyphenated like 7691-4113-7192).
- */
 function extractReferenceNumbers(text: string): string[] {
   const matches = text.match(/\b\d[\d-]{8,16}\d\b/g) ?? [];
   const cleaned = matches
@@ -61,7 +44,7 @@ export async function GET(request: NextRequest) {
   }
 
   const room = request.nextUrl.searchParams.get("room") ?? "general";
-  if (!ALLOWED_ROOMS.has(room)) {
+  if (!ROOM_KEY_REGEX.test(room)) {
     return NextResponse.json({ error: "Room tidak valid." }, { status: 400 });
   }
 
@@ -88,6 +71,9 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     const body = await request.json();
     const parsed = SendSchema.safeParse(body);
@@ -98,7 +84,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { room, text } = parsed.data;
+    const { room, text, reply_to } = parsed.data;
     const key = settingKeyForRoom(room);
     const admin = createAdminClient();
 
@@ -155,6 +141,16 @@ export async function POST(request: NextRequest) {
       sender_role: session.roleName || session.roleCode || "Staff",
       text,
       created_at: new Date().toISOString(),
+      ...(reply_to
+        ? {
+            reply_to: {
+              id: reply_to.id,
+              sender_name: reply_to.sender_name,
+              text: reply_to.text.slice(0, 140),
+              created_at: reply_to.created_at,
+            },
+          }
+        : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
 
@@ -181,6 +177,66 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Gagal mengirim pesan." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const session = await getSessionContext();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const room = request.nextUrl.searchParams.get("room") ?? "";
+    const messageId = request.nextUrl.searchParams.get("id") ?? "";
+    if (!ROOM_KEY_REGEX.test(room) || !messageId) {
+      return NextResponse.json({ error: "Parameter tidak valid." }, { status: 400 });
+    }
+
+    const key = settingKeyForRoom(room);
+    const admin = createAdminClient();
+    const { data: existing } = await admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", key)
+      .maybeSingle();
+
+    const currentMessages = Array.isArray(existing?.value)
+      ? (existing.value as unknown as ChatMessage[])
+      : [];
+
+    const target = currentMessages.find((m) => m.id === messageId);
+    if (!target) {
+      return NextResponse.json({ error: "Pesan tidak ditemukan." }, { status: 404 });
+    }
+
+    if (target.sender_id !== session.userId && session.roleCode !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Anda hanya dapat menghapus pesan Anda sendiri." },
+        { status: 403 }
+      );
+    }
+
+    const nextMessages = currentMessages.filter((m) => m.id !== messageId);
+    await admin.from("system_settings").upsert(
+      {
+        setting_key: key,
+        category: "team_chat",
+        description: `Pesan room chat internal: ${room}`,
+        is_public: false,
+        value: nextMessages as unknown as NonNullable<Json>,
+        updated_by: session.userId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "setting_key" }
+    );
+
+    return NextResponse.json({ ok: true, messages: nextMessages });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Gagal menghapus pesan." },
       { status: 500 }
     );
   }
