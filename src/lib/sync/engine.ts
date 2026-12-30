@@ -73,14 +73,17 @@ export async function runCustomerSync(options: {
 
     const existingMap = new Map<
       string,
-      { id: string; checksum: string | null; sourceUpdatedAt: string | null }
+      { id: string; customerCode: string; checksum: string | null; sourceUpdatedAt: string | null; sourceSystem: string | null; odpOdcCode: string | null }
     >();
+    const existingByLower = new Map<string, string>();
+    const existingBySerial = new Map<string, string>();
+    const existingByTabRow = new Map<string, string>();
     let offset = 0;
     const FETCH_CHUNK = 1000;
     while (true) {
       const { data: chunk, error: fetchErr } = await admin
         .from("customers")
-        .select("id, customer_code, sync_checksum, source_updated_at")
+        .select("id, customer_code, sync_checksum, source_updated_at, source_system, odp_odc_code, device_serial_number, area_zone, source_row_number")
         .is("deleted_at", null)
         .range(offset, offset + FETCH_CHUNK - 1);
       if (fetchErr) throw fetchErr;
@@ -88,9 +91,19 @@ export async function runCustomerSync(options: {
       for (const c of chunk) {
         existingMap.set(c.customer_code, {
           id: c.id,
+          customerCode: c.customer_code,
           checksum: c.sync_checksum,
           sourceUpdatedAt: c.source_updated_at,
+          sourceSystem: c.source_system,
+          odpOdcCode: c.odp_odc_code,
         });
+        existingByLower.set(c.customer_code.trim().toLowerCase(), c.customer_code);
+        if (c.device_serial_number && c.device_serial_number.trim().length >= 8) {
+          existingBySerial.set(c.device_serial_number.trim().toLowerCase(), c.customer_code);
+        }
+        if (c.area_zone && c.source_row_number) {
+          existingByTabRow.set(`${c.area_zone.trim().toLowerCase()}#${c.source_row_number}`, c.customer_code);
+        }
       }
       if (chunk.length < FETCH_CHUNK) break;
       offset += FETCH_CHUNK;
@@ -231,7 +244,21 @@ export async function runCustomerSync(options: {
           continue;
         }
 
-        const existing = existingMap.get(mapped.data.customer_code);
+        // Prevent duplicates across web edits & sheet edits:
+        // Match by exact code -> case-insensitive code -> serial number -> tab+row fallback
+        const lowerCode = mapped.data.customer_code.trim().toLowerCase();
+        const serialKey = mapped.data.device_serial_number?.trim().toLowerCase() ?? "";
+        const tabRowKey = mapped.data.area_zone
+          ? `${mapped.data.area_zone.trim().toLowerCase()}#${row.rowNumber}`
+          : "";
+        const matchedCode =
+          (existingMap.has(mapped.data.customer_code) ? mapped.data.customer_code : null) ??
+          existingByLower.get(lowerCode) ??
+          (serialKey.length >= 8 ? existingBySerial.get(serialKey) : null) ??
+          (tabRowKey ? existingByTabRow.get(tabRowKey) : null) ??
+          null;
+        const effectiveCode = matchedCode ?? mapped.data.customer_code;
+        const existing = existingMap.get(effectiveCode);
 
         if (options.mode === "INCREMENTAL" && existing) {
           const rowTime = mapped.data.source_updated_at
@@ -250,9 +277,11 @@ export async function runCustomerSync(options: {
           continue;
         }
 
-        dedupedToUpsert.set(mapped.data.customer_code, {
+        // Preserve existing customer_code if matched by serial/case/tab+row so we update instead of duplicating
+        dedupedToUpsert.set(effectiveCode, {
           payload: {
             ...mapped.data,
+            customer_code: effectiveCode,
             source_system: "GOOGLE_SHEETS",
             source_row_number: row.rowNumber,
             sync_checksum: mapped.checksum,

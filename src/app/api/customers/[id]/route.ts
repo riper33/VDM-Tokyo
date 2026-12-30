@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { writeAuditLog } from "@/lib/audit";
+import { createApprovalRequest, requiresApproval } from "@/lib/approvals";
 import {
   CustomerUpdateSchema,
   normalizeNullable,
@@ -80,7 +81,12 @@ export async function PATCH(
 
   const d = parsed.data;
   const payload: Record<string, unknown> = {};
-  if (d.customer_code !== undefined) payload.customer_code = d.customer_code;
+  if (d.customer_code !== undefined) {
+    payload.customer_code = d.customer_code
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
   if (d.full_name !== undefined) payload.full_name = d.full_name;
   if (d.whatsapp_number !== undefined) payload.whatsapp_number = d.whatsapp_number;
   if (d.installation_address !== undefined) payload.installation_address = d.installation_address;
@@ -103,6 +109,37 @@ export async function PATCH(
   if (d.odp_odc_code !== undefined) payload.odp_odc_code = normalizeNullable(d.odp_odc_code);
   if (d.whatsapp_opt_out !== undefined) payload.whatsapp_opt_out = d.whatsapp_opt_out;
   if (d.notes !== undefined) payload.notes = normalizeNullable(d.notes);
+
+  if (requiresApproval(session)) {
+    const req = await createApprovalRequest({
+      request_type: "CUSTOMER_EDIT",
+      customer_id: id,
+      customer_code: existing.customer_code,
+      customer_name: existing.full_name,
+      summary: `Perubahan data pelanggan ${existing.full_name} (${existing.customer_code})`,
+      payload,
+      requested_by_id: session.userId,
+      requested_by_name: session.fullName || session.email,
+      requested_by_email: session.email,
+      requested_by_role: session.roleCode,
+    });
+
+    await writeAuditLog({
+      actorId: session.userId,
+      actorEmail: session.email,
+      action: "APPROVAL_REQUESTED_CUSTOMER_EDIT",
+      entityType: "approvals",
+      entityId: req.id,
+      oldValue: { full_name: existing.full_name, customer_status: existing.customer_status, payment_status: existing.payment_status },
+      newValue: payload,
+    });
+
+    return NextResponse.json({
+      pendingApproval: true,
+      approval: req,
+      message: "Perubahan data pelanggan dikirim dan menunggu persetujuan Admin Staf.",
+    });
+  }
 
   const { data, error } = await supabase
     .from("customers")

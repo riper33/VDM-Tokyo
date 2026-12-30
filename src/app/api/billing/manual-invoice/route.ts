@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { writeAuditLog } from "@/lib/audit";
+import { createApprovalRequest, requiresApproval } from "@/lib/approvals";
 
 const ManualInvoiceSchema = z.object({
   customer_id: z.string().uuid("Pelanggan wajib dipilih."),
@@ -11,6 +12,7 @@ const ManualInvoiceSchema = z.object({
   notes: z.string().max(300).optional(),
   mark_paid: z.boolean().optional(),
   payment_method_id: z.string().uuid().optional().nullable(),
+  payment_method_label: z.string().max(100).optional().nullable(),
   reference_number: z.string().max(120).optional(),
   proof_storage_path: z.string().max(300).optional().nullable(),
 });
@@ -44,6 +46,7 @@ export async function POST(request: NextRequest) {
     notes,
     mark_paid,
     payment_method_id,
+    payment_method_label,
     reference_number,
     proof_storage_path,
   } = parsed.data;
@@ -58,6 +61,48 @@ export async function POST(request: NextRequest) {
 
   if (custErr || !customer) {
     return NextResponse.json({ error: "Pelanggan tidak ditemukan." }, { status: 404 });
+  }
+
+  if (requiresApproval(session)) {
+    const req = await createApprovalRequest({
+      request_type: "PAYMENT_INPUT",
+      customer_id,
+      customer_code: customer.customer_code,
+      customer_name: customer.full_name,
+      summary: `Input pembayaran ¥${amount_due} (${payment_method_label ?? "—"}) untuk ${customer.full_name}`,
+      payload: {
+        amount_due,
+        due_date,
+        mark_paid: Boolean(mark_paid),
+        payment_method_label: payment_method_label ?? null,
+        reference_number: reference_number?.trim() || null,
+        notes: notes?.trim() || null,
+        proof_storage_path: proof_storage_path?.trim() || null,
+      },
+      requested_by_id: session.userId,
+      requested_by_name: session.fullName || session.email,
+      requested_by_email: session.email,
+      requested_by_role: session.roleCode,
+    });
+
+    await writeAuditLog({
+      actorId: session.userId,
+      actorEmail: session.email,
+      action: "APPROVAL_REQUESTED_PAYMENT_INPUT",
+      entityType: "approvals",
+      entityId: req.id,
+      newValue: {
+        customer_code: customer.customer_code,
+        amount_due,
+        payment_method_label: payment_method_label ?? null,
+      },
+    });
+
+    return NextResponse.json({
+      pendingApproval: true,
+      approval: req,
+      message: "Input pembayaran dikirim dan menunggu persetujuan Admin Staf.",
+    });
   }
 
   const now = new Date();
@@ -113,7 +158,12 @@ export async function POST(request: NextRequest) {
       payment_date: now.toISOString(),
       reference_number: reference_number?.trim() || null,
       proof_storage_path: proof_storage_path?.trim() || null,
-      notes: notes?.trim() || "Pembayaran dicatat langsung saat buat invoice",
+      notes: [
+        payment_method_label ? `Metode: ${payment_method_label}` : null,
+        notes?.trim() || "Pembayaran dicatat langsung saat buat invoice",
+      ]
+        .filter(Boolean)
+        .join(" | "),
       verification_status: "VERIFIED",
       verified_by: session.userId,
       verified_at: now.toISOString(),

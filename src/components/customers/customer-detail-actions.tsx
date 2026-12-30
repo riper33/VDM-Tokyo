@@ -6,6 +6,10 @@ import { Receipt, LifeBuoy, Pencil, X, Loader2, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import {
+  PAYMENT_METHOD_OPTIONS,
+  TICKET_CATEGORY_OPTIONS,
+} from "@/lib/constants/operations";
 
 interface CustomerSummary {
   id: string;
@@ -63,13 +67,20 @@ export function CustomerDetailActions({
     new Date().toISOString().slice(0, 10)
   );
   const [payMarkPaid, setPayMarkPaid] = useState(true);
-  const [payMethodId, setPayMethodId] = useState(paymentMethods[0]?.id ?? "");
+  const [payMethodLabel, setPayMethodLabel] = useState<string>(
+    PAYMENT_METHOD_OPTIONS[0].label
+  );
   const [payRef, setPayRef] = useState("");
   const [payNotes, setPayNotes] = useState("");
   const [payProof, setPayProof] = useState<File | null>(null);
 
   // Ticket form state
-  const [tCategory, setTCategory] = useState("ROUTER_PROBLEM");
+  const [tCategory, setTCategory] = useState<string>(
+    TICKET_CATEGORY_OPTIONS[0].code
+  );
+  const [tCategoryLabel, setTCategoryLabel] = useState<string>(
+    TICKET_CATEGORY_OPTIONS[0].label
+  );
   const [tPriority, setTPriority] = useState("HIGH");
   const [tTechId, setTTechId] = useState("");
   const [tSubject, setTSubject] = useState("");
@@ -117,7 +128,7 @@ export function CustomerDetailActions({
           amount_due: amt,
           due_date: payDueDate,
           mark_paid: payMarkPaid,
-          payment_method_id: payMarkPaid ? payMethodId || null : null,
+          payment_method_label: payMarkPaid ? payMethodLabel : null,
           reference_number: payRef.trim() || undefined,
           notes: payNotes.trim() || undefined,
           proof_storage_path: proofUrl,
@@ -128,11 +139,15 @@ export function CustomerDetailActions({
         toast.error(json.error || "Gagal menyimpan pembayaran.");
         return;
       }
-      toast.success(
-        payMarkPaid
-          ? "Pembayaran & invoice lunas berhasil dicatat."
-          : "Invoice baru berhasil dibuat."
-      );
+      if (json.pendingApproval) {
+        toast.info(json.message || "Menunggu persetujuan Admin Staf.");
+      } else {
+        toast.success(
+          payMarkPaid
+            ? "Pembayaran & invoice lunas berhasil dicatat."
+            : "Invoice baru berhasil dibuat."
+        );
+      }
       setModal(null);
       setPayProof(null);
       setPayRef("");
@@ -162,8 +177,8 @@ export function CustomerDetailActions({
           category: tCategory,
           priority: tPriority,
           assigned_technician_id: tTechId || null,
-          subject: tSubject.trim(),
-          description: finalDesc,
+          subject: tSubject.trim() || tCategoryLabel,
+          description: `[Kategori: ${tCategoryLabel}]\n${finalDesc}`,
           status: "OPEN",
         }),
       });
@@ -172,7 +187,11 @@ export function CustomerDetailActions({
         toast.error(json.error || "Gagal membuat tiket kendala.");
         return;
       }
-      toast.success("Tiket kendala / tukar unit berhasil disimpan.");
+      if (json.pendingApproval) {
+        toast.info(json.message || "Menunggu persetujuan Admin Staf.");
+      } else {
+        toast.success("Tiket kendala / tukar unit berhasil disimpan.");
+      }
       setModal(null);
       setTSubject("");
       setTDesc("");
@@ -214,7 +233,11 @@ export function CustomerDetailActions({
         toast.error(json.error || "Gagal memperbarui data pelanggan.");
         return;
       }
-      toast.success("Data pelanggan berhasil diperbarui.");
+      if (json.pendingApproval) {
+        toast.info(json.message || "Perubahan dikirim & menunggu persetujuan Admin Staf.");
+      } else {
+        toast.success("Data pelanggan berhasil diperbarui.");
+      }
       setModal(null);
       router.refresh();
     } catch {
@@ -323,13 +346,13 @@ export function CustomerDetailActions({
                   <div className="space-y-1">
                     <Label>Metode Pembayaran</Label>
                     <select
-                      value={payMethodId}
-                      onChange={(e) => setPayMethodId(e.target.value)}
+                      value={payMethodLabel}
+                      onChange={(e) => setPayMethodLabel(e.target.value)}
                       className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                     >
-                      {paymentMethods.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
+                      {PAYMENT_METHOD_OPTIONS.map((m) => (
+                        <option key={m.code} value={m.label}>
+                          {m.label}
                         </option>
                       ))}
                     </select>
@@ -411,18 +434,21 @@ export function CustomerDetailActions({
                 <div className="space-y-1">
                   <Label>Kategori</Label>
                   <select
-                    value={tCategory}
-                    onChange={(e) => setTCategory(e.target.value)}
+                    value={tCategoryLabel}
+                    onChange={(e) => {
+                      const opt = TICKET_CATEGORY_OPTIONS.find(
+                        (o) => o.label === e.target.value
+                      );
+                      setTCategoryLabel(e.target.value);
+                      setTCategory(opt?.code ?? "OTHER");
+                    }}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                   >
-                    <option value="ROUTER_PROBLEM">ROUTER_PROBLEM (Tukar/Rusak)</option>
-                    <option value="INTERNET_DOWN">INTERNET_DOWN</option>
-                    <option value="SLOW_CONNECTION">SLOW_CONNECTION</option>
-                    <option value="LOS">LOS</option>
-                    <option value="FIBER_OPTIC_PROBLEM">FIBER_OPTIC_PROBLEM</option>
-                    <option value="BILLING_COMPLAINT">BILLING_COMPLAINT</option>
-                    <option value="INSTALLATION_REQUEST">INSTALLATION_REQUEST</option>
-                    <option value="OTHER">OTHER</option>
+                    {TICKET_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.label} value={opt.label}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="space-y-1">

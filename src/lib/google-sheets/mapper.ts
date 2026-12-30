@@ -152,6 +152,13 @@ export function rowToRawObject(
   return obj;
 }
 
+function cleanCode(val: string): string {
+  return val
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u00A0]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function mapRawObjectToCustomer(
   raw: Record<string, string>
 ):
@@ -160,16 +167,20 @@ export function mapRawObjectToCustomer(
   const sheetTab = raw._sheet_tab || "";
 
   // Real sheet uses SMARTPIT as unique account ID; fallback to customer_id / tab+no
-  const smartpit = getValue(raw, ["smartpit"]);
-  const rowNo = getValue(raw, ["no"]);
-  const customerCode =
+  const smartpit = cleanCode(getValue(raw, ["smartpit"]));
+  const rowNo = cleanCode(getValue(raw, ["no"]));
+  const explicitCode = cleanCode(
     getValue(raw, [
       "customer_id",
       "customer_code",
       "id_pelanggan",
       "kode_pelanggan",
-      "smartpit",
-    ]) || (sheetTab && rowNo ? `${sheetTab.replace(/\s+/g, "-")}-${rowNo}` : "");
+    ])
+  );
+  const customerCode =
+    explicitCode ||
+    smartpit ||
+    (sheetTab && rowNo ? `${cleanCode(sheetTab).replace(/\s+/g, "-")}-${rowNo}` : "");
 
   const phoneRaw = getValue(raw, [
     "whatsapp_number",

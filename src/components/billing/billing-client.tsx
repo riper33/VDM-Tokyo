@@ -26,6 +26,7 @@ import {
   type PickedCustomer,
 } from "@/components/customers/customer-picker";
 import { formatCurrencyJPY, formatDateTimeID, splitCustomerCode } from "@/lib/utils";
+import { PAYMENT_METHOD_OPTIONS } from "@/lib/constants/operations";
 
 export interface InvoiceItem {
   id: string;
@@ -99,7 +100,9 @@ export function BillingClient({
     new Date().toISOString().slice(0, 10)
   );
   const [manualMarkPaid, setManualMarkPaid] = useState(true);
-  const [manualMethodId, setManualMethodId] = useState(paymentMethods[0]?.id ?? "");
+  const [manualMethodLabel, setManualMethodLabel] = useState<string>(
+    PAYMENT_METHOD_OPTIONS[0].label
+  );
   const [manualRef, setManualRef] = useState("");
   const [manualNotes, setManualNotes] = useState("");
   const [manualProof, setManualProof] = useState<File | null>(null);
@@ -183,7 +186,7 @@ export function BillingClient({
           amount_due: amt,
           due_date: manualDueDate,
           mark_paid: manualMarkPaid,
-          payment_method_id: manualMarkPaid ? manualMethodId || null : null,
+          payment_method_label: manualMarkPaid ? manualMethodLabel : null,
           reference_number: manualRef.trim() || undefined,
           notes: manualNotes.trim() || undefined,
           proof_storage_path: proofUrl,
@@ -194,11 +197,15 @@ export function BillingClient({
         toast.error(json.error || "Gagal menyimpan invoice.");
         return;
       }
-      toast.success(
-        manualMarkPaid
-          ? "Invoice & pembayaran terverifikasi berhasil dicatat."
-          : "Invoice baru berhasil dibuat."
-      );
+      if (json.pendingApproval) {
+        toast.info(json.message || "Menunggu persetujuan Admin Staf.");
+      } else {
+        toast.success(
+          manualMarkPaid
+            ? "Invoice & pembayaran terverifikasi berhasil dicatat."
+            : "Invoice baru berhasil dibuat."
+        );
+      }
       setManualOpen(false);
       setManualCustomer(null);
       setManualAmount("");
@@ -705,13 +712,13 @@ export function BillingClient({
                   <div className="space-y-1">
                     <Label>Metode Pembayaran</Label>
                     <select
-                      value={manualMethodId}
-                      onChange={(e) => setManualMethodId(e.target.value)}
+                      value={manualMethodLabel}
+                      onChange={(e) => setManualMethodLabel(e.target.value)}
                       className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                     >
-                      {paymentMethods.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
+                      {PAYMENT_METHOD_OPTIONS.map((m) => (
+                        <option key={m.code} value={m.label}>
+                          {m.label}
                         </option>
                       ))}
                     </select>

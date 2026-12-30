@@ -13,6 +13,7 @@ import {
   type PickedCustomer,
 } from "@/components/customers/customer-picker";
 import { formatDateTimeID, splitCustomerCode } from "@/lib/utils";
+import { TICKET_CATEGORY_OPTIONS } from "@/lib/constants/operations";
 
 export interface TicketRow {
   id: string;
@@ -52,8 +53,11 @@ export function TicketsClient({
     initialCustomer
   );
   const [ticketProof, setTicketProof] = useState<File | null>(null);
+  const [categoryLabel, setCategoryLabel] = useState<string>(
+    TICKET_CATEGORY_OPTIONS[0].label
+  );
   const [form, setForm] = useState({
-    category: "ROUTER_PROBLEM",
+    category: TICKET_CATEGORY_OPTIONS[0].code as string,
     priority: "HIGH",
     subject: "",
     description: "",
@@ -114,7 +118,7 @@ export function TicketsClient({
     }
     setSaving(true);
     try {
-      let finalDescription = form.description.trim();
+      let finalDescription = `[Kategori: ${categoryLabel}]\n${form.description.trim()}`;
       if (ticketProof) {
         const fd = new FormData();
         fd.append("file", ticketProof);
@@ -142,7 +146,11 @@ export function TicketsClient({
         toast.error(json.error || "Gagal membuat tiket gangguan.");
         return;
       }
-      toast.success("Tiket gangguan berhasil dibuat.");
+      if (json.pendingApproval) {
+        toast.info(json.message || "Menunggu persetujuan Admin Staf.");
+      } else {
+        toast.success("Tiket gangguan berhasil dibuat.");
+      }
       setOpen(false);
       setTicketProof(null);
       router.refresh();
@@ -388,18 +396,21 @@ export function TicketsClient({
                 <div className="space-y-1">
                   <Label>Kategori</Label>
                   <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                    value={categoryLabel}
+                    onChange={(e) => {
+                      const opt = TICKET_CATEGORY_OPTIONS.find(
+                        (o) => o.label === e.target.value
+                      );
+                      setCategoryLabel(e.target.value);
+                      setForm({ ...form, category: opt?.code ?? "OTHER" });
+                    }}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
                   >
-                    <option value="ROUTER_PROBLEM">ROUTER_PROBLEM (Tukar/Rusak)</option>
-                    <option value="INTERNET_DOWN">INTERNET_DOWN</option>
-                    <option value="SLOW_CONNECTION">SLOW_CONNECTION</option>
-                    <option value="LOS">LOS</option>
-                    <option value="FIBER_OPTIC_PROBLEM">FIBER_OPTIC_PROBLEM</option>
-                    <option value="BILLING_COMPLAINT">BILLING_COMPLAINT</option>
-                    <option value="INSTALLATION_REQUEST">INSTALLATION_REQUEST</option>
-                    <option value="OTHER">OTHER</option>
+                    {TICKET_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.label} value={opt.label}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="space-y-1">
