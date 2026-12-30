@@ -1,4 +1,6 @@
 import { notFound, redirect } from "next/navigation";
+import Link from "next/link";
+import { Receipt, LifeBuoy, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -76,9 +78,13 @@ export default async function CustomerDetailPage({
   const cycle = extractBillingCycle(customer.notes);
   const adminStaff = extractAdminStaff(customer.notes);
 
+  const canEditCustomer = hasPermission(session, "customers.write");
+  const canInputBilling = hasPermission(session, "billing.write");
+  const canCreateTicket = hasPermission(session, "tickets.write");
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <BackNavigationBar fallbackHref="/customers" label="Kembali" />
           <div className="flex flex-wrap items-center gap-2">
@@ -103,6 +109,38 @@ export default async function CustomerDetailPage({
             {customer.installation_address}
           </p>
         </div>
+
+        {(canEditCustomer || canInputBilling || canCreateTicket) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canInputBilling && (
+              <Link
+                href={`/billing?search=${encodeURIComponent(baseId)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+              >
+                <Receipt className="h-3.5 w-3.5" />
+                Input Pembayaran
+              </Link>
+            )}
+            {canCreateTicket && (
+              <Link
+                href={`/tickets?search=${encodeURIComponent(baseId)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-600"
+              >
+                <LifeBuoy className="h-3.5 w-3.5" />
+                Lapor Kendala / Tukar Unit
+              </Link>
+            )}
+            {canEditCustomer && (
+              <Link
+                href={`/customers?search=${encodeURIComponent(baseId)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-slate-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Pelanggan
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Info cards */}
@@ -247,7 +285,7 @@ export default async function CustomerDetailPage({
           </CardHeader>
           <CardContent className="space-y-2 text-xs">
             {(waRes.data ?? []).length === 0 ? (
-              <p className="text-slate-500">Belum ada notifikasi WhatsApp terkirim (Phase 3).</p>
+              <p className="text-slate-500">Belum ada notifikasi WhatsApp terkirim.</p>
             ) : (
               (waRes.data ?? []).map((m) => (
                 <div key={m.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3">

@@ -1303,7 +1303,7 @@ export function ChatRoomClient({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading || sending}
-              title="Lampirkan foto atau dokumen (maks 5 MB, tersimpan di database)"
+              title="Lampirkan foto atau dokumen (maks 5 MB, tersimpan di DB selama 2 bulan)"
               aria-label="Lampirkan file"
               className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 hover:text-electric-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >

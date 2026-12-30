@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/types/database";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB per file (stored strictly in PostgreSQL DB)
+const RETENTION_DAYS = 60; // Auto-delete after 2 months (60 days)
 const FILE_KEY_PREFIX = "team_chat_file:";
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,6 +19,7 @@ interface StoredChatFile {
   data_base64: string;
   uploaded_by: string;
   uploaded_at: string;
+  expires_at?: string;
 }
 
 const ALLOWED_MIME_PREFIXES = ["image/"];
@@ -86,6 +88,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "File tidak ditemukan." }, { status: 404 });
   }
 
+  const uploadedMs = file.uploaded_at ? Date.parse(file.uploaded_at) : NaN;
+  const expiresMs = file.expires_at ? Date.parse(file.expires_at) : NaN;
+  const cutoffMs = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const isExpired =
+    (Number.isFinite(expiresMs) && expiresMs <= Date.now()) ||
+    (Number.isFinite(uploadedMs) && uploadedMs <= cutoffMs);
+
+  if (isExpired) {
+    await admin
+      .from("system_settings")
+      .delete()
+      .eq("setting_key", `${FILE_KEY_PREFIX}${id}`);
+    return NextResponse.json(
+      { error: "Lampiran telah dihapus otomatis karena melewati masa simpan 2 bulan." },
+      { status: 410 }
+    );
+  }
+
   const buffer = Buffer.from(file.data_base64, "base64");
   const safeName = sanitizeFileName(file.name);
   const isInline =
@@ -144,7 +164,11 @@ export async function POST(request: NextRequest) {
     const id = crypto.randomUUID();
     const arrayBuffer = await file.arrayBuffer();
     const base64 = Buffer.from(arrayBuffer).toString("base64");
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(
+      now.getTime() + RETENTION_DAYS * 24 * 60 * 60 * 1000
+    ).toISOString();
 
     const stored: StoredChatFile = {
       id,
@@ -155,6 +179,7 @@ export async function POST(request: NextRequest) {
       data_base64: base64,
       uploaded_by: session.userId,
       uploaded_at: nowIso,
+      expires_at: expiresAtIso,
     };
 
     const admin = createAdminClient();
@@ -162,7 +187,7 @@ export async function POST(request: NextRequest) {
       {
         setting_key: `${FILE_KEY_PREFIX}${id}`,
         category: "team_chat_file",
-        description: `Lampiran Team Chat (DB-only): ${safeName}`,
+        description: `Lampiran Team Chat (DB-only, retensi 2 bulan): ${safeName}`,
         is_public: false,
         value: stored as unknown as NonNullable<Json>,
         updated_by: session.userId,
