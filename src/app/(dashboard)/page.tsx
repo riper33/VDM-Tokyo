@@ -301,10 +301,10 @@ export default async function DashboardPage() {
             <Link key={item.label} href={item.href} className="group block focus:outline-none">
               <Card className="h-full border-slate-200/90 transition duration-200 group-hover:-translate-y-0.5 group-hover:border-electric-300 group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-electric-500">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-xs font-medium text-slate-500 transition-colors group-hover:text-navy-900">
+                  <CardTitle className="text-xs font-medium text-slate-500 transition-colors group-hover:text-navy-900 dark:text-slate-400 dark:group-hover:text-white">
                     {item.label}
                   </CardTitle>
-                  <div className={`rounded-lg p-2 transition-transform group-hover:scale-105 ${item.tone}`}>
+                  <div className={`shrink-0 rounded-lg p-2 transition-transform group-hover:scale-105 ${item.tone}`}>
                     <Icon className="h-4 w-4" />
                   </div>
                 </CardHeader>

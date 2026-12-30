@@ -293,26 +293,27 @@ export function AppShell({ children, user }: AppShellProps) {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 lg:px-8">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:h-16 sm:px-4 lg:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
+              className="shrink-0 rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
               aria-label="Buka menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div>
-              <h1 className="text-sm font-semibold text-navy-900 lg:text-base">
-                VDM-Tokyo · Engineer Japan Internet
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold text-navy-900 lg:text-base">
+                VDM-Tokyo
+                <span className="hidden sm:inline"> · Engineer Japan Internet</span>
               </h1>
-              <p className="hidden text-xs text-slate-500 sm:block">
+              <p className="hidden truncate text-xs text-slate-500 sm:block">
                 SIMCARD · Pocket WiFi · Home WiFi — Google Sheets &amp; Supabase
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ExchangeRateBadge />
             <ThemeToggle />
             <span className="hidden rounded-full bg-electric-50 px-3 py-1 text-xs font-medium text-electric-700 md:inline-flex">
@@ -321,7 +322,7 @@ export function AppShell({ children, user }: AppShellProps) {
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-8">{children}</main>
+        <main className="flex-1 overflow-x-clip p-3 sm:p-4 lg:p-8">{children}</main>
       </div>
     </div>
   );

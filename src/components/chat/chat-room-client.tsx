@@ -438,8 +438,7 @@ export function ChatRoomClient({
 
       {/* Main Split Chat Container */}
       <Card
-        className="grid overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:grid-cols-12"
-        style={{ height: "calc(100vh - 188px)", minHeight: "540px" }}
+        className="grid h-[calc(100dvh-165px)] min-h-[480px] overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)] lg:grid-cols-12"
       >
         {/* Left: Channel / Room List */}
         <div className="flex flex-col border-b border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:col-span-4 xl:col-span-3 lg:border-b-0 lg:border-r">

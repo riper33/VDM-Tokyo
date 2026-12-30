@@ -48,21 +48,21 @@ export function ExchangeRateBadge() {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 sm:gap-1.5 sm:px-3 sm:text-xs"
         title="Klik untuk kalkulator konversi live JPY → IDR"
       >
-        <ArrowLeftRight className="h-3.5 w-3.5 text-amber-600" />
+        <ArrowLeftRight className="h-3 w-3 shrink-0 text-amber-600 sm:h-3.5 sm:w-3.5" />
         {data ? (
           <span>
             ¥1 ≈ {formatCurrencyIDR(data.rate)}
           </span>
         ) : (
-          <span>Kurs JPY/IDR</span>
+          <span>JPY/IDR</span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-10 z-50 w-72 rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
+        <div className="absolute right-0 top-10 z-50 w-[min(18rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white p-4 shadow-xl">
           <div className="mb-3 flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-navy-900">
