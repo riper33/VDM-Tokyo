@@ -102,9 +102,6 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
 
   const { all } = await loadAllRooms();
   const { rooms, totalUnread } = await enrichRoomsWithSummaries(all, session.userId);
@@ -119,9 +116,6 @@ export async function POST(request: NextRequest) {
     const session = await getSessionContext();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const body = await request.json();

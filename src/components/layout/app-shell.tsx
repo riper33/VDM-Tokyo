@@ -31,6 +31,7 @@ import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ExchangeRateBadge } from "@/components/layout/exchange-rate-badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
+import { IdleSessionGuard } from "@/components/auth/idle-session-guard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -77,13 +78,6 @@ export function AppShell({ children, user }: AppShellProps) {
   }, [pathname]);
 
   useEffect(() => {
-    if (
-      user.roleCode === "STAFF_VIEWER" ||
-      user.roleCode === "AFFILIATE_VIEWER"
-    ) {
-      return;
-    }
-
     let cancelled = false;
     async function pollUnread() {
       if (document.visibilityState !== "visible") return;
@@ -112,7 +106,7 @@ export function AppShell({ children, user }: AppShellProps) {
       clearInterval(timer);
       window.removeEventListener("vdm-chat-unread-updated", handleUnreadEvent);
     };
-  }, [user.roleCode]);
+  }, []);
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
     if (user.roleCode === "SUPER_ADMIN") return true;
@@ -129,6 +123,11 @@ export function AppShell({ children, user }: AppShellProps) {
   });
 
   async function handleLogout() {
+    try {
+      localStorage.removeItem("vdm-last-activity-at");
+    } catch {
+      // Ignore
+    }
     const supabase = createClient();
     await supabase.auth.signOut();
     toast.success("Berhasil keluar dari VDM-Tokyo.");
@@ -202,6 +201,7 @@ export function AppShell({ children, user }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen bg-[#F3F5F9]">
+      <IdleSessionGuard timeoutMinutes={15} />
       {/* Desktop Sidebar — sticky viewport height so scrolling content never stretches sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4">

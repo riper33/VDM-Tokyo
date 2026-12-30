@@ -57,6 +57,14 @@ export interface ChatReadReceipt {
   last_read_at: string;
 }
 
+export interface ChatFileAttachment {
+  id: string;
+  name: string;
+  mime_type: string;
+  size: number;
+  url: string;
+}
+
 export interface ChatMessage {
   id: string;
   room: string;
@@ -67,4 +75,5 @@ export interface ChatMessage {
   created_at: string;
   reply_to?: ChatReplyRef | null;
   attachments?: ChatAttachment[];
+  files?: ChatFileAttachment[];
 }

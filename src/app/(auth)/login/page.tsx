@@ -15,6 +15,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
 
   // If Supabase redirects an invite/reset email with #access_token=... to /login,
   // immediately forward the full hash & query to /set-password so the user can set their password!
@@ -29,6 +30,10 @@ export default function LoginPage() {
       search.includes("token_hash=")
     ) {
       window.location.replace(`/set-password${search}${hash}`);
+      return;
+    }
+    if (search.includes("reason=timeout")) {
+      setTimedOut(true);
     }
   }, []);
 
@@ -52,6 +57,11 @@ export default function LoginPage() {
         return;
       }
 
+      try {
+        localStorage.setItem("vdm-last-activity-at", String(Date.now()));
+      } catch {
+        // Ignore
+      }
       toast.success("Login berhasil. Selamat datang di VDM-Tokyo.");
       router.push("/");
       router.refresh();
@@ -90,6 +100,11 @@ export default function LoginPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {timedOut && (
+              <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+                Sesi login Anda telah berakhir karena tidak ada aktivitas selama 15 menit. Silakan masuk kembali dengan email dan password Anda.
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>

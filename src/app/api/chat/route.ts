@@ -17,19 +17,35 @@ function parseReads(raw: unknown): Record<string, ChatReadReceipt> {
   return raw as Record<string, ChatReadReceipt>;
 }
 
-const SendSchema = z.object({
-  room: z.string().trim().regex(ROOM_KEY_REGEX, "Room tidak valid."),
-  text: z.string().trim().min(1, "Pesan tidak boleh kosong.").max(2000),
-  reply_to: z
-    .object({
-      id: z.string().min(1),
-      sender_name: z.string().min(1),
-      text: z.string(),
-      created_at: z.string().optional(),
-    })
-    .nullable()
-    .optional(),
-});
+const SendSchema = z
+  .object({
+    room: z.string().trim().regex(ROOM_KEY_REGEX, "Room tidak valid."),
+    text: z.string().trim().max(2000).default(""),
+    reply_to: z
+      .object({
+        id: z.string().min(1),
+        sender_name: z.string().min(1),
+        text: z.string(),
+        created_at: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
+    files: z
+      .array(
+        z.object({
+          id: z.string().uuid(),
+          name: z.string().min(1).max(160),
+          mime_type: z.string().min(1).max(120),
+          size: z.number().int().positive(),
+          url: z.string().startsWith("/api/chat/files?id="),
+        })
+      )
+      .max(5)
+      .optional(),
+  })
+  .refine((d) => d.text.length > 0 || (d.files && d.files.length > 0), {
+    message: "Pesan atau lampiran tidak boleh kosong.",
+  });
 
 function settingKeyForRoom(room: string): string {
   return `team_chat_room:${room}`;
@@ -47,9 +63,6 @@ export async function GET(request: NextRequest) {
   const session = await getSessionContext();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const room = request.nextUrl.searchParams.get("room") ?? "general";
@@ -116,9 +129,6 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
 
     const body = await request.json();
     const parsed = SendSchema.safeParse(body);
@@ -129,7 +139,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { room, text, reply_to } = parsed.data;
+    const { room, text, reply_to, files } = parsed.data;
     const key = settingKeyForRoom(room);
     const admin = createAdminClient();
 
@@ -197,6 +207,7 @@ export async function POST(request: NextRequest) {
           }
         : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(files && files.length > 0 ? { files } : {}),
     };
 
     const nextMessages = [...currentMessages, newMessage].slice(-MAX_MESSAGES);
@@ -302,6 +313,11 @@ export async function DELETE(request: NextRequest) {
       },
       { onConflict: "setting_key" }
     );
+
+    if (target.files && target.files.length > 0) {
+      const fileKeys = target.files.map((f) => `team_chat_file:${f.id}`);
+      await admin.from("system_settings").delete().in("setting_key", fileKeys);
+    }
 
     return NextResponse.json({ ok: true, messages: nextMessages });
   } catch (err) {

@@ -1,6 +1,14 @@
 "use client";
 
-import { useState, useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type ChangeEvent,
+  type ClipboardEvent,
+} from "react";
 import Link from "next/link";
 import {
   Send,
@@ -22,6 +30,9 @@ import {
   Eye,
   Search,
   MessagesSquare,
+  Paperclip,
+  FileText,
+  Download,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -29,7 +40,18 @@ import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { splitCustomerCode } from "@/lib/utils";
-import type { ChatMessage, ChatReadReceipt, ChatRoomMeta } from "@/lib/chat/types";
+import type {
+  ChatFileAttachment,
+  ChatMessage,
+  ChatReadReceipt,
+  ChatRoomMeta,
+} from "@/lib/chat/types";
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface InlineTrackState {
   loading: boolean;
@@ -140,6 +162,9 @@ export function ChatRoomClient({
   const [reads, setReads] = useState<Record<string, ChatReadReceipt>>(initialReads);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<ChatFileAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [previewImage, setPreviewImage] = useState<ChatFileAttachment | null>(null);
   const [infoMessage, setInfoMessage] = useState<ChatMessage | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -154,6 +179,7 @@ export function ChatRoomClient({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevUnreadRef = useRef<Record<string, number>>({});
   const canDeleteRoom =
     currentRoleCode === "SUPER_ADMIN" || currentRoleCode === "ADMIN";
@@ -302,9 +328,68 @@ export function ChatRoomClient({
     }
   }
 
+  async function uploadFiles(fileList: File[]) {
+    if (!room || fileList.length === 0) return;
+    const remainingSlots = Math.max(0, 5 - pendingFiles.length);
+    if (remainingSlots === 0) {
+      toast.error("Maksimal 5 lampiran per pesan.");
+      return;
+    }
+    const batch = fileList.slice(0, remainingSlots);
+    setUploading(true);
+    try {
+      const uploaded: ChatFileAttachment[] = [];
+      for (const file of batch) {
+        if (file.size > 5 * 1024 * 1024) {
+          toast.error(`${file.name} melebihi batas 5 MB.`);
+          continue;
+        }
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("room", room);
+        const res = await fetch("/api/chat/files", { method: "POST", body: fd });
+        const json = await res.json();
+        if (!res.ok) {
+          toast.error(json.error || `Gagal mengunggah ${file.name}.`);
+          continue;
+        }
+        if (json.file) uploaded.push(json.file as ChatFileAttachment);
+      }
+      if (uploaded.length > 0) {
+        setPendingFiles((prev) => [...prev, ...uploaded]);
+        toast.success(`${uploaded.length} lampiran siap dikirim.`);
+      }
+    } catch {
+      toast.error("Gagal mengunggah lampiran ke database.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function handleFileInputChange(e: ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length > 0) void uploadFiles(files);
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const pastedFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void uploadFiles(pastedFiles);
+    }
+  }
+
   async function sendMessage() {
     const trimmed = text.trim();
-    if (!trimmed || sending || !room) return;
+    if ((!trimmed && pendingFiles.length === 0) || sending || uploading || !room) return;
     setSending(true);
     try {
       const res = await fetch("/api/chat", {
@@ -313,11 +398,12 @@ export function ChatRoomClient({
         body: JSON.stringify({
           room,
           text: trimmed,
+          files: pendingFiles.length > 0 ? pendingFiles : undefined,
           reply_to: replyTo
             ? {
                 id: replyTo.id,
                 sender_name: replyTo.sender_name,
-                text: replyTo.text.slice(0, 140),
+                text: (replyTo.text || replyTo.files?.[0]?.name || "Lampiran").slice(0, 140),
                 created_at: replyTo.created_at,
               }
             : null,
@@ -333,6 +419,7 @@ export function ChatRoomClient({
         setReads(json.reads);
       }
       setText("");
+      setPendingFiles([]);
       setReplyTo(null);
       void fetchRooms(false);
     } catch {
@@ -899,11 +986,64 @@ export function ChatRoomClient({
                               </button>
                             )}
 
+                            {/* Uploaded Files / Photos stored in DB */}
+                            {m.files && m.files.length > 0 && (
+                              <div className="mb-1.5 space-y-1.5">
+                                {m.files.map((f) => {
+                                  const isImage = f.mime_type.startsWith("image/");
+                                  if (isImage) {
+                                    return (
+                                      <button
+                                        key={f.id}
+                                        type="button"
+                                        onClick={() => setPreviewImage(f)}
+                                        className="block overflow-hidden rounded-xl border border-black/10 bg-black/5 transition hover:opacity-95"
+                                        title={`Lihat ${f.name}`}
+                                      >
+                                        <img
+                                          src={f.url}
+                                          alt={f.name}
+                                          loading="lazy"
+                                          className="max-h-64 w-full max-w-[280px] object-cover"
+                                        />
+                                      </button>
+                                    );
+                                  }
+                                  return (
+                                    <a
+                                      key={f.id}
+                                      href={f.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                                        isMine
+                                          ? "border-white/25 bg-white/15 text-white hover:bg-white/25"
+                                          : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-700/60 dark:text-slate-100 dark:hover:bg-slate-700"
+                                      }`}
+                                    >
+                                      <FileText className="h-4 w-4 shrink-0" />
+                                      <div className="min-w-0 flex-1">
+                                        <p className="truncate font-semibold">{f.name}</p>
+                                        <p className={`text-[10px] ${isMine ? "text-white/75" : "text-slate-500 dark:text-slate-300"}`}>
+                                          {formatFileSize(f.size)}
+                                        </p>
+                                      </div>
+                                      <Download className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            )}
+
                             {/* Message Body + Clickable Timestamp/Read Receipt */}
                             <div className="flex flex-wrap items-end justify-between gap-x-2.5 gap-y-0.5">
-                              <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
-                                {m.text}
-                              </p>
+                              {m.text ? (
+                                <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+                                  {m.text}
+                                </p>
+                              ) : (
+                                <span className="flex-1" />
+                              )}
                               {isMine ? (
                                 <button
                                   type="button"
@@ -1108,11 +1248,71 @@ export function ChatRoomClient({
             </div>
           )}
 
+          {/* Pending Upload Preview Bar */}
+          {pendingFiles.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700/80 dark:bg-slate-800/80">
+              {pendingFiles.map((f) => (
+                <div
+                  key={f.id}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {f.mime_type.startsWith("image/") ? (
+                    <img
+                      src={f.url}
+                      alt={f.name}
+                      className="h-7 w-7 rounded object-cover"
+                    />
+                  ) : (
+                    <FileText className="h-4 w-4 text-electric-600 dark:text-blue-400" />
+                  )}
+                  <div className="max-w-[140px]">
+                    <p className="truncate font-medium text-navy-900 dark:text-slate-100">
+                      {f.name}
+                    </p>
+                    <p className="text-[10px] text-slate-400">{formatFileSize(f.size)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingFiles((prev) => prev.filter((item) => item.id !== f.id))
+                    }
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-red-500 dark:hover:bg-slate-800"
+                    title="Hapus lampiran"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Message Composer */}
           <form
             onSubmit={handleSend}
             className="flex min-w-0 items-end gap-2 border-t border-slate-200 bg-white p-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:p-3"
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip"
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading || sending}
+              title="Lampirkan foto atau dokumen (maks 5 MB, tersimpan di database)"
+              aria-label="Lampirkan file"
+              className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 hover:text-electric-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              {uploading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Paperclip className="h-4 w-4" />
+              )}
+            </button>
             <textarea
               ref={inputRef}
               rows={1}
@@ -1120,13 +1320,14 @@ export function ChatRoomClient({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleComposerKeyDown}
+              onPaste={handlePaste}
               disabled={sending}
               className="max-h-[120px] min-h-[42px] min-w-0 flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm leading-relaxed text-slate-800 transition focus:border-electric-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800 sm:px-4"
             />
             <Button
               type="submit"
               variant="electric"
-              disabled={sending || !text.trim()}
+              disabled={sending || uploading || (!text.trim() && pendingFiles.length === 0)}
               className="h-[42px] w-[42px] shrink-0 rounded-full p-0 sm:w-auto sm:rounded-2xl sm:px-4"
               aria-label="Kirim pesan"
             >
@@ -1208,6 +1409,45 @@ export function ChatRoomClient({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image Lightbox Modal */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4"
+          onClick={() => setPreviewImage(null)}
+        >
+          <div
+            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl bg-slate-900 p-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between gap-4 px-2 text-xs text-slate-200">
+              <span className="truncate font-medium">{previewImage.name}</span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewImage.url}
+                  download={previewImage.name}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 hover:bg-white/20"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Unduh
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(null)}
+                  className="rounded-lg p-1 hover:bg-white/15"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <img
+              src={previewImage.url}
+              alt={previewImage.name}
+              className="max-h-[78vh] w-auto rounded-xl object-contain"
+            />
           </div>
         </div>
       )}

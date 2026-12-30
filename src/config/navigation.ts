@@ -69,7 +69,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/chat",
     icon: "MessagesSquare",
     group: "utama",
-    hiddenForRoles: ["STAFF_VIEWER", "AFFILIATE_VIEWER"],
   },
   {
     label: "Reports & Analytics",
