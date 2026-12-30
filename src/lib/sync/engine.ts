@@ -78,12 +78,13 @@ export async function runCustomerSync(options: {
     const existingByLower = new Map<string, string>();
     const existingBySerial = new Map<string, string>();
     const existingByTabRow = new Map<string, string>();
+    const existingByTabNameWa = new Map<string, string>();
     let offset = 0;
     const FETCH_CHUNK = 1000;
     while (true) {
       const { data: chunk, error: fetchErr } = await admin
         .from("customers")
-        .select("id, customer_code, sync_checksum, source_updated_at, source_system, odp_odc_code, device_serial_number, area_zone, source_row_number")
+        .select("id, customer_code, full_name, whatsapp_number, sync_checksum, source_updated_at, source_system, odp_odc_code, device_serial_number, area_zone, source_row_number")
         .is("deleted_at", null)
         .range(offset, offset + FETCH_CHUNK - 1);
       if (fetchErr) throw fetchErr;
@@ -103,6 +104,14 @@ export async function runCustomerSync(options: {
         }
         if (c.area_zone && c.source_row_number) {
           existingByTabRow.set(`${c.area_zone.trim().toLowerCase()}#${c.source_row_number}`, c.customer_code);
+        }
+        const cleanName = (c.full_name ?? "").trim().toLowerCase();
+        const cleanWa = (c.whatsapp_number ?? "").replace(/[^\d]/g, "");
+        if (c.area_zone && cleanName.length >= 3 && cleanWa.length >= 7) {
+          existingByTabNameWa.set(
+            `${c.area_zone.trim().toLowerCase()}|${cleanName}|${cleanWa}`,
+            c.customer_code
+          );
         }
       }
       if (chunk.length < FETCH_CHUNK) break;
@@ -245,16 +254,23 @@ export async function runCustomerSync(options: {
         }
 
         // Prevent duplicates across web edits & sheet edits:
-        // Match by exact code -> case-insensitive code -> serial number -> tab+row fallback
+        // Match by exact code -> case-insensitive code -> serial number -> tab+name+WA -> tab+row fallback
         const lowerCode = mapped.data.customer_code.trim().toLowerCase();
         const serialKey = mapped.data.device_serial_number?.trim().toLowerCase() ?? "";
         const tabRowKey = mapped.data.area_zone
           ? `${mapped.data.area_zone.trim().toLowerCase()}#${row.rowNumber}`
           : "";
+        const cleanName = mapped.data.full_name.trim().toLowerCase();
+        const cleanWa = mapped.data.whatsapp_number.replace(/[^\d]/g, "");
+        const tabNameWaKey =
+          mapped.data.area_zone && cleanName.length >= 3 && cleanWa.length >= 7
+            ? `${mapped.data.area_zone.trim().toLowerCase()}|${cleanName}|${cleanWa}`
+            : "";
         const matchedCode =
           (existingMap.has(mapped.data.customer_code) ? mapped.data.customer_code : null) ??
           existingByLower.get(lowerCode) ??
           (serialKey.length >= 8 ? existingBySerial.get(serialKey) : null) ??
+          (tabNameWaKey ? existingByTabNameWa.get(tabNameWaKey) : null) ??
           (tabRowKey ? existingByTabRow.get(tabRowKey) : null) ??
           null;
         const effectiveCode = matchedCode ?? mapped.data.customer_code;

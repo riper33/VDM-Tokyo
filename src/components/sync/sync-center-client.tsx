@@ -98,7 +98,7 @@ export function SyncCenterClient({
 }) {
   const [data, setData] = useState<SyncStatusPayload>(initialData);
   const [busyAction, setBusyAction] = useState<
-    null | "FULL" | "INCREMENTAL" | "RETRY" | "BACKUP" | "REFRESH"
+    null | "FULL" | "INCREMENTAL" | "RETRY" | "BACKUP" | "REFRESH" | "DEDUPE"
   >(null);
 
   const refreshStatus = useCallback(async () => {
@@ -136,6 +136,28 @@ export function SyncCenterClient({
       await refreshStatus();
     } catch {
       toast.error("Koneksi ke server gagal saat sinkronisasi.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function triggerDedupe() {
+    setBusyAction("DEDUPE");
+    try {
+      const res = await fetch("/api/sync/dedupe", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Gagal membersihkan data duplikat.");
+      } else if (json.archivedCount === 0) {
+        toast.info(`Tidak ditemukan data duplikat (${json.scanned} data dipindai).`);
+      } else {
+        toast.success(
+          `${json.archivedCount} data duplikat berhasil dibersihkan (kode SMARTPIT terbaru dipertahankan).`
+        );
+      }
+      await refreshStatus();
+    } catch {
+      toast.error("Koneksi gagal saat membersihkan duplikat.");
     } finally {
       setBusyAction(null);
     }
@@ -253,6 +275,19 @@ export function SyncCenterClient({
                   <RotateCcw className="h-4 w-4" />
                 )}
                 Retry Failed ({data.pendingFailedRecords.length})
+              </Button>
+              <Button
+                variant="outline"
+                onClick={triggerDedupe}
+                disabled={busyAction !== null}
+                title="Gabungkan / arsipkan baris duplikat (nama + WA + tab sama), pertahankan ID SMARTPIT terbaru"
+              >
+                {busyAction === "DEDUPE" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-4 w-4" />
+                )}
+                Bersihkan Duplikat
               </Button>
               <Button
                 variant="secondary"
