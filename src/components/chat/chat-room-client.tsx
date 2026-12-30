@@ -16,6 +16,7 @@ import {
   Trash2,
   Plus,
   X,
+  ArrowLeft,
   Check,
   CheckCheck,
   Eye,
@@ -128,6 +129,7 @@ export function ChatRoomClient({
 }) {
   const [rooms, setRooms] = useState<ChatRoomMeta[]>(initialRooms);
   const [room, setRoom] = useState<string>(initialRoom);
+  const [mobileView, setMobileView] = useState<"chat" | "rooms">("chat");
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [reads, setReads] = useState<Record<string, ChatReadReceipt>>(initialReads);
   const [text, setText] = useState("");
@@ -411,12 +413,15 @@ export function ChatRoomClient({
   }
 
   const activeRoom = rooms.find((r) => r.key === room) ?? rooms[0];
+  const otherRoomsUnread = rooms
+    .filter((r) => r.key !== room)
+    .reduce((sum, r) => sum + (r.unread_count ?? 0), 0);
   const infoReaders = infoMessage ? getReadersForMessage(infoMessage) : [];
 
   return (
-    <div className="space-y-3">
-      {/* Compact Page Title */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="min-w-0 space-y-2 lg:space-y-3">
+      {/* Desktop Page Title (hidden on mobile so chat feels native & spacious) */}
+      <div className="hidden flex-wrap items-center justify-between gap-2 lg:flex">
         <div>
           <h2 className="text-xl font-bold text-navy-900 dark:text-slate-100">
             Team Chat
@@ -436,35 +441,50 @@ export function ChatRoomClient({
         </Button>
       </div>
 
-      {/* Main Split Chat Container */}
+      {/* Main Split Chat Container (native single-pane switch on mobile, split on desktop) */}
       <Card
-        className="grid h-[calc(100dvh-165px)] min-h-[480px] overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)] lg:grid-cols-12"
+        className="grid h-[calc(100dvh-82px)] min-h-[460px] w-full min-w-0 grid-cols-1 overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)] lg:grid-cols-12"
       >
-        {/* Left: Channel / Room List */}
-        <div className="flex flex-col border-b border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:col-span-4 xl:col-span-3 lg:border-b-0 lg:border-r">
-          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800">
-            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <Users className="h-3.5 w-3.5" />
-              Room ({rooms.length})
-            </span>
+        {/* Left: Channel / Room List (shown full-screen on mobile only when mobileView === "rooms") */}
+        <div
+          className={`${
+            mobileView === "rooms" ? "flex" : "hidden"
+          } min-h-0 min-w-0 flex-col border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:col-span-4 lg:flex lg:border-r xl:col-span-3`}
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-3 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMobileView("chat")}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 lg:hidden"
+                aria-label="Kembali ke chat"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 lg:text-[11px]">
+                <Users className="h-3.5 w-3.5" />
+                Pilih Room ({rooms.length})
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setRoomModalOpen(true)}
-              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-electric-50 px-2 py-1 text-xs font-semibold text-electric-700 transition hover:bg-electric-100 dark:bg-electric-500/15 dark:text-blue-300 lg:bg-transparent lg:p-1 lg:text-slate-500"
               title="Buat Room Baru"
             >
               <Plus className="h-4 w-4" />
+              <span className="lg:hidden">Buat</span>
             </button>
           </div>
 
-          <div className="flex gap-1.5 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
             {rooms.map((r) => {
               const active = room === r.key;
               const unread = active ? 0 : r.unread_count ?? 0;
               return (
                 <div
                   key={r.key}
-                  className={`group flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 transition ${
+                  className={`group flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2.5 transition ${
                     active
                       ? "bg-electric-500 text-white shadow-sm"
                       : unread > 0
@@ -474,7 +494,10 @@ export function ChatRoomClient({
                 >
                   <button
                     type="button"
-                    onClick={() => setRoom(r.key)}
+                    onClick={() => {
+                      setRoom(r.key);
+                      setMobileView("chat");
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
                     <span
@@ -498,7 +521,7 @@ export function ChatRoomClient({
                         </span>
                         {r.last_message_at && (
                           <span
-                            className={`hidden shrink-0 text-[10px] lg:inline ${
+                            className={`shrink-0 text-[10px] ${
                               active
                                 ? "text-white/80"
                                 : unread > 0
@@ -510,7 +533,7 @@ export function ChatRoomClient({
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 hidden items-center justify-between gap-2 lg:flex">
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
                         <span
                           className={`truncate text-[11px] ${
                             active
@@ -553,26 +576,44 @@ export function ChatRoomClient({
           </div>
         </div>
 
-        {/* Right: Active Chat Pane */}
-        <div className="flex min-h-0 flex-col lg:col-span-8 xl:col-span-9">
+        {/* Right: Active Chat Pane (shown immediately on mobile starting at #Umum) */}
+        <div
+          className={`${
+            mobileView === "chat" ? "flex" : "hidden"
+          } min-h-0 min-w-0 flex-col lg:col-span-8 lg:flex xl:col-span-9`}
+        >
           {/* Minimalist Room Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-700/80 dark:bg-slate-900">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-electric-50 text-electric-600 dark:bg-electric-500/15 dark:text-blue-400">
+          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMobileView("rooms")}
+                className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 lg:hidden"
+                aria-label="Daftar Room"
+                title="Ganti Room"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                {otherRoomsUnread > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                    {otherRoomsUnread > 9 ? "9+" : otherRoomsUnread}
+                  </span>
+                )}
+              </button>
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-electric-50 text-electric-600 dark:bg-electric-500/15 dark:text-blue-400 sm:flex">
                 <Hash className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold text-navy-900 dark:text-slate-100">
-                  {activeRoom?.label ?? "Umum"}
+                  #{activeRoom?.label ?? "Umum"}
                 </p>
                 <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {activeRoom?.topic ?? "—"}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 sm:px-2.5 sm:text-[11px]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 sm:h-2 sm:w-2" />
                 Live
               </span>
               <button
@@ -979,7 +1020,7 @@ export function ChatRoomClient({
           {/* Message Composer */}
           <form
             onSubmit={handleSend}
-            className="flex items-end gap-2 border-t border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-900"
+            className="flex min-w-0 items-end gap-2 border-t border-slate-200 bg-white p-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:p-3"
           >
             <textarea
               ref={inputRef}
@@ -989,20 +1030,21 @@ export function ChatRoomClient({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleComposerKeyDown}
               disabled={sending}
-              className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm leading-relaxed text-slate-800 transition focus:border-electric-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
+              className="max-h-[120px] min-h-[42px] min-w-0 flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm leading-relaxed text-slate-800 transition focus:border-electric-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800 sm:px-4"
             />
             <Button
               type="submit"
               variant="electric"
               disabled={sending || !text.trim()}
-              className="h-[42px] rounded-2xl px-4"
+              className="h-[42px] w-[42px] shrink-0 rounded-full p-0 sm:w-auto sm:rounded-2xl sm:px-4"
+              aria-label="Kirim pesan"
             >
               {sending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              Kirim
+              <span className="hidden sm:inline">Kirim</span>
             </Button>
           </form>
         </div>
