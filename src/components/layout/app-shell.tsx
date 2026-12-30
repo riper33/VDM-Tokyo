@@ -110,6 +110,13 @@ export function AppShell({ children, user }: AppShellProps) {
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
     if (user.roleCode === "SUPER_ADMIN") return true;
+    if (item.href === "/audit-logs") {
+      return (
+        user.roleCode === "STAFF_VIEWER" ||
+        user.permissions.includes("approvals.manage") ||
+        user.permissions.includes("audit.read")
+      );
+    }
     if (
       item.hiddenForRoles &&
       user.roleCode &&

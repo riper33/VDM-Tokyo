@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { TechniciansClient } from "@/components/technicians/technicians-client";
+import { ensureApprovalPermissionExists } from "@/lib/approvals";
 import { ADMIN_STAFF_OPTIONS } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ export default async function TechniciansPage() {
     );
   }
 
+  await ensureApprovalPermissionExists();
   const supabase = await createClient();
   const admin = createAdminClient();
   const [

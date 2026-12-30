@@ -105,7 +105,9 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     href: "/audit-logs",
     icon: "ShieldCheck",
     group: "sistem",
-    permission: "audit.read",
+    labelByRole: {
+      STAFF_VIEWER: "Approval & Audit",
+    },
   },
 
   // Modul Operasional Lanjutan

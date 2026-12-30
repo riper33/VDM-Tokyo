@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getSessionContext } from "@/lib/auth/session";
 import { UsersClient } from "@/components/users/users-client";
+import { ensureApprovalPermissionExists } from "@/lib/approvals";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export default async function UsersPage() {
     );
   }
 
+  await ensureApprovalPermissionExists();
   const admin = createAdminClient();
   const [{ data: profiles }, { data: roles }, { data: permissions }, { data: authUsersRes }] =
     await Promise.all([

@@ -30,30 +30,87 @@ export interface ApprovalRequestItem {
 
 const DEFAULT_APPROVER_KEYWORDS = ["ian", "darius", "rini", "steven", "iky"];
 
+/**
+ * Who can APPROVE pending requests:
+ * - SUPER_ADMIN (all access)
+ * - STAFF_VIEWER (Staff / Admin VDM — approval)
+ * - Any account with `approvals.manage` permission switched ON
+ * - Named VDM approvers (ian, darius, rini, steven, iky)
+ */
 export function canApproveChanges(session: {
   roleCode: string | null;
   permissions: string[];
   email: string;
   fullName: string;
 }): boolean {
-  if (session.roleCode === "SUPER_ADMIN" || session.roleCode === "ADMIN") {
-    return true;
-  }
-  if (session.permissions.includes("approvals.manage")) {
-    return true;
-  }
+  if (session.roleCode === "SUPER_ADMIN") return true;
+  if (session.roleCode === "STAFF_VIEWER") return true;
+  if (session.permissions.includes("approvals.manage")) return true;
   const haystack = `${session.fullName} ${session.email}`.toLowerCase();
   return DEFAULT_APPROVER_KEYWORDS.some((kw) => haystack.includes(kw));
 }
 
+/**
+ * Whose customer edits / payment inputs / unit exchange tickets require approval
+ * from Staff/Admin VDM or Super Admin:
+ * - ADMIN (Admin Engineer)
+ * - AFFILIATE_VIEWER (Affiliate / Watiah)
+ */
 export function requiresApproval(session: {
   roleCode: string | null;
   email: string;
   fullName: string;
 }): boolean {
+  if (session.roleCode === "SUPER_ADMIN") return false;
+  if (session.roleCode === "STAFF_VIEWER") return false;
+  if (session.roleCode === "ADMIN") return true;
   if (session.roleCode === "AFFILIATE_VIEWER") return true;
   const haystack = `${session.fullName} ${session.email}`.toLowerCase();
   return haystack.includes("watiah");
+}
+
+export async function ensureApprovalPermissionExists(): Promise<void> {
+  try {
+    const admin = createAdminClient();
+    await admin.from("permissions").upsert(
+      {
+        code: "approvals.manage",
+        module: "approvals",
+        description:
+          "Setujui / tolak perubahan data pelanggan, pembayaran, dan penukaran unit dari Admin Engineer / Affiliate.",
+      },
+      { onConflict: "code" }
+    );
+    // Rename ADMIN -> Admin Engineer and STAFF_VIEWER -> Staff / Admin VDM (Approval) in DB
+    await Promise.all([
+      admin
+        .from("roles")
+        .update({
+          name: "Admin Engineer",
+          description:
+            "Operasional pelanggan, billing, tiket & WhatsApp. Perubahan data/bayar/tukar unit memerlukan approval Staff/Admin VDM atau Super Admin.",
+        })
+        .eq("code", "ADMIN"),
+      admin
+        .from("roles")
+        .update({
+          name: "Staff / Admin VDM (Approval)",
+          description:
+            "Memantau operasional & menyetujui (approve/tolak) perubahan dari Admin Engineer dan Affiliate.",
+        })
+        .eq("code", "STAFF_VIEWER"),
+      admin
+        .from("roles")
+        .update({
+          name: "Affiliate",
+          description:
+            "Akses lihat + edit terbatas sesuai izin switch ON/OFF (semua perubahan wajib approval Staff/Admin VDM atau Super Admin).",
+        })
+        .eq("code", "AFFILIATE_VIEWER"),
+    ]);
+  } catch (err) {
+    console.error("[approvals] gagal memastikan permission/role:", err);
+  }
 }
 
 export async function loadApprovalRequests(): Promise<ApprovalRequestItem[]> {
@@ -78,7 +135,8 @@ export async function saveApprovalRequests(
     {
       setting_key: APPROVALS_SETTING_KEY,
       category: "approvals",
-      description: "Antrean persetujuan perubahan data pelanggan, pembayaran, dan penukaran unit",
+      description:
+        "Antrean persetujuan perubahan data pelanggan, pembayaran, dan penukaran unit",
       is_public: false,
       value: items.slice(0, 300) as unknown as NonNullable<Json>,
       updated_by: updatedBy,
