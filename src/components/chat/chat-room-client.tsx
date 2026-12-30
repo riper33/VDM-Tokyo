@@ -20,6 +20,8 @@ import {
   Check,
   CheckCheck,
   Eye,
+  Search,
+  MessagesSquare,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -128,7 +130,9 @@ export function ChatRoomClient({
   initialReads?: Record<string, ChatReadReceipt>;
 }) {
   const [rooms, setRooms] = useState<ChatRoomMeta[]>(initialRooms);
-  const [room, setRoom] = useState<string>(initialRoom);
+  const [room, setRoom] = useState<string | null>(initialRoom);
+  const [roomSearch, setRoomSearch] = useState("");
+  const [roomFilter, setRoomFilter] = useState<"all" | "unread">("all");
   const [mobileView, setMobileView] = useState<"chat" | "rooms">("chat");
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [reads, setReads] = useState<Record<string, ChatReadReceipt>>(initialReads);
@@ -208,13 +212,17 @@ export function ChatRoomClient({
 
   useEffect(() => {
     setReplyTo(null);
-    void (async () => {
-      await fetchMessages(room, room === initialRoom && messages.length > 0);
-      await fetchRooms(false);
-    })();
+    if (room) {
+      void (async () => {
+        await fetchMessages(room, room === initialRoom && messages.length > 0);
+        await fetchRooms(false);
+      })();
+    } else {
+      void fetchRooms(false);
+    }
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        void fetchMessages(room, true);
+        if (room) void fetchMessages(room, true);
         void fetchRooms(true);
       }
     }, 5000);
@@ -287,7 +295,7 @@ export function ChatRoomClient({
 
   async function sendMessage() {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !room) return;
     setSending(true);
     try {
       const res = await fetch("/api/chat", {
@@ -338,6 +346,7 @@ export function ChatRoomClient({
   }
 
   async function handleDeleteMessage(msg: ChatMessage) {
+    if (!room) return;
     const ok = window.confirm("Hapus pesan ini?");
     if (!ok) return;
     try {
@@ -412,224 +421,296 @@ export function ChatRoomClient({
     }
   }
 
-  const activeRoom = rooms.find((r) => r.key === room) ?? rooms[0];
+  const activeRoom = room ? rooms.find((r) => r.key === room) ?? null : null;
+  const totalUnreadAll = rooms.reduce((sum, r) => sum + (r.unread_count ?? 0), 0);
   const otherRoomsUnread = rooms
     .filter((r) => r.key !== room)
     .reduce((sum, r) => sum + (r.unread_count ?? 0), 0);
+  const filteredRooms = rooms.filter((r) => {
+    if (roomFilter === "unread" && (r.unread_count ?? 0) === 0) return false;
+    if (roomSearch.trim()) {
+      const q = roomSearch.toLowerCase();
+      return (
+        r.label.toLowerCase().includes(q) ||
+        r.topic.toLowerCase().includes(q) ||
+        (r.last_message_text ?? "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
   const infoReaders = infoMessage ? getReadersForMessage(infoMessage) : [];
 
   return (
-    <div className="min-w-0 space-y-2 lg:space-y-3">
-      {/* Desktop Page Title (hidden on mobile so chat feels native & spacious) */}
-      <div className="hidden flex-wrap items-center justify-between gap-2 lg:flex">
-        <div>
-          <h2 className="text-xl font-bold text-navy-900 dark:text-slate-100">
-            Team Chat
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Klik tanda centang pada pesan Anda untuk melihat siapa saja yang sudah membaca.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="electric"
-          size="sm"
-          onClick={() => setRoomModalOpen(true)}
-        >
-          <Plus className="h-4 w-4" />
-          Buat Room
-        </Button>
-      </div>
-
-      {/* Main Single-Pane Chat Container (starts directly in #Umum on both mobile & desktop) */}
-      <Card
-        className="grid h-[calc(100dvh-82px)] min-h-[460px] w-full min-w-0 grid-cols-1 overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)]"
-      >
-        {/* Full-Width Channel / Room List (opened via Back button in chat header) */}
+    <div className="min-w-0">
+      {/* WhatsApp Web Style Container: split on desktop, single-pane on mobile */}
+      <Card className="grid h-[calc(100dvh-82px)] min-h-[480px] w-full min-w-0 grid-cols-1 overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-118px)] lg:grid-cols-[340px_1fr] xl:grid-cols-[370px_1fr]">
+        {/* Left Panel: Room List (always visible on desktop, toggled on mobile) */}
         <div
           className={`${
             mobileView === "rooms" ? "flex" : "hidden"
-          } min-h-0 min-w-0 flex-col bg-white dark:bg-slate-900`}
+          } min-h-0 min-w-0 flex-col border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:flex lg:border-r`}
         >
-          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-3 dark:border-slate-800 sm:px-4">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMobileView("chat")}
-                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                aria-label="Kembali ke chat"
-                title="Kembali ke chat"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                <Users className="h-3.5 w-3.5" />
-                Pilih Room ({rooms.length})
-              </span>
-            </div>
+          {/* WhatsApp Web Top Bar */}
+          <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3.5">
+            <h2 className="text-xl font-bold text-navy-900 dark:text-slate-100">
+              Team Chat
+            </h2>
             <button
               type="button"
               onClick={() => setRoomModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-electric-50 px-2.5 py-1.5 text-xs font-semibold text-electric-700 transition hover:bg-electric-100 dark:bg-electric-500/15 dark:text-blue-300"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-electric-500 text-white shadow-sm transition hover:bg-electric-600"
               title="Buat Room Baru"
+              aria-label="Buat Room Baru"
             >
               <Plus className="h-4 w-4" />
-              <span>Buat Room</span>
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-            {rooms.map((r) => {
-              const active = room === r.key;
-              const unread = active ? 0 : r.unread_count ?? 0;
-              return (
-                <div
-                  key={r.key}
-                  className={`group flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2.5 transition ${
-                    active
-                      ? "bg-electric-500 text-white shadow-sm"
-                      : unread > 0
-                        ? "bg-electric-50/70 text-navy-900 hover:bg-electric-100/70 dark:bg-electric-500/15 dark:text-slate-100 dark:hover:bg-electric-500/25"
-                        : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRoom(r.key);
-                      setMobileView("chat");
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+          {/* Search Input */}
+          <div className="px-3 pb-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={roomSearch}
+                onChange={(e) => setRoomSearch(e.target.value)}
+                placeholder="Cari room atau obrolan..."
+                className="h-9 w-full rounded-full border border-slate-200 bg-slate-100 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-electric-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          {/* Filter Pills (Semua / Belum dibaca) */}
+          <div className="flex items-center gap-1.5 border-b border-slate-100 px-3 pb-3 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setRoomFilter("all")}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                roomFilter === "all"
+                  ? "bg-electric-500/15 text-electric-700 dark:bg-electric-500/25 dark:text-blue-300"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+            >
+              Semua ({rooms.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoomFilter("unread")}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                roomFilter === "unread"
+                  ? "bg-electric-500/15 text-electric-700 dark:bg-electric-500/25 dark:text-blue-300"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+            >
+              Belum dibaca {totalUnreadAll > 0 ? totalUnreadAll : ""}
+            </button>
+          </div>
+
+          {/* Scrollable Room Rows */}
+          <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+            {filteredRooms.length === 0 ? (
+              <p className="px-3 py-8 text-center text-xs text-slate-400">
+                Tidak ada room yang cocok.
+              </p>
+            ) : (
+              filteredRooms.map((r) => {
+                const active = room === r.key;
+                const unread = active ? 0 : r.unread_count ?? 0;
+                return (
+                  <div
+                    key={r.key}
+                    className={`group flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2.5 transition ${
+                      active
+                        ? "bg-slate-100 dark:bg-slate-800"
+                        : "hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    }`}
                   >
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                        active
-                          ? "bg-white/20 text-white"
-                          : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"
-                      }`}
-                    >
-                      <Hash className="h-4 w-4" />
-                    </span>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span
-                          className={`truncate text-sm ${
-                            unread > 0 ? "font-bold" : "font-semibold"
-                          }`}
-                        >
-                          {r.label}
-                        </span>
-                        {r.last_message_at && (
-                          <span
-                            className={`shrink-0 text-[10px] ${
-                              active
-                                ? "text-white/80"
-                                : unread > 0
-                                  ? "font-semibold text-electric-600 dark:text-blue-400"
-                                  : "text-slate-400"
-                            }`}
-                          >
-                            {formatShortDateOrTime(r.last_message_at)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span
-                          className={`truncate text-[11px] ${
-                            active
-                              ? "text-white/85"
-                              : unread > 0
-                                ? "font-medium text-slate-700 dark:text-slate-200"
-                                : "text-slate-500 dark:text-slate-400"
-                          }`}
-                        >
-                          {r.last_message_text
-                            ? `${r.last_message_sender ? `${r.last_message_sender}: ` : ""}${r.last_message_text}`
-                            : r.topic}
-                        </span>
-                        {unread > 0 && (
-                          <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
-                            {unread > 99 ? "99+" : unread}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-
-                  {canDeleteRoom && !r.is_default && (
                     <button
                       type="button"
-                      onClick={() => void handleDeleteRoom(r)}
-                      className={`inline-flex rounded-md p-1.5 ${
-                        active
-                          ? "text-white/80 hover:bg-white/20"
-                          : "text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-500/20"
-                      }`}
-                      title="Hapus Room"
+                      onClick={() => {
+                        setRoom(r.key);
+                        setMobileView("chat");
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <span
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white shadow-sm ${
+                          active ? "bg-electric-500" : getAvatarColor(r.label)
+                        }`}
+                      >
+                        <Hash className="h-4.5 w-4.5" />
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`truncate text-sm text-navy-900 dark:text-slate-100 ${
+                              unread > 0 ? "font-bold" : "font-semibold"
+                            }`}
+                          >
+                            {r.label}
+                          </span>
+                          {r.last_message_at && (
+                            <span
+                              className={`shrink-0 text-[11px] ${
+                                unread > 0
+                                  ? "font-semibold text-emerald-600 dark:text-emerald-400"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              {formatShortDateOrTime(r.last_message_at)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <span
+                            className={`truncate text-xs ${
+                              unread > 0
+                                ? "font-medium text-slate-700 dark:text-slate-200"
+                                : "text-slate-500 dark:text-slate-400"
+                            }`}
+                          >
+                            {r.last_message_text
+                              ? `${r.last_message_sender ? `${r.last_message_sender}: ` : ""}${r.last_message_text}`
+                              : r.topic}
+                          </span>
+                          {unread > 0 && (
+                            <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
+                              {unread > 99 ? "99+" : unread}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </button>
-                  )}
-                </div>
-              );
-            })}
+
+                    {canDeleteRoom && !r.is_default && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRoom(r)}
+                        className="hidden rounded-md p-1.5 text-slate-400 hover:bg-red-100 hover:text-red-600 group-hover:inline-flex dark:hover:bg-red-500/20"
+                        title="Hapus Room"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
 
-        {/* Active Chat Pane (shown immediately starting at #Umum on both mobile & desktop) */}
+        {/* Right Panel: Active Chat OR WhatsApp Web Welcome Screen */}
         <div
           className={`${
             mobileView === "chat" ? "flex" : "hidden"
-          } min-h-0 min-w-0 flex-col`}
+          } min-h-0 min-w-0 flex-col bg-[#EEF2F7] dark:bg-[#0B1220] lg:flex`}
         >
-          {/* Minimalist Room Header */}
-          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:px-4">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMobileView("rooms")}
-                className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                aria-label="Daftar Room"
-                title="Kembali ke daftar room"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                {otherRoomsUnread > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white shadow-sm">
-                    {otherRoomsUnread > 9 ? "9+" : otherRoomsUnread}
+          {!activeRoom ? (
+            /* Empty / Closed Chat State (like WhatsApp Web right pane) */
+            <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+              <div className="w-full max-w-md rounded-2xl border border-slate-200/80 bg-white p-8 shadow-sm dark:border-slate-700/80 dark:bg-slate-900">
+                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-electric-50 text-electric-600 dark:bg-electric-500/15 dark:text-blue-400">
+                  <MessagesSquare className="h-8 w-8" />
+                </div>
+                <h3 className="text-lg font-bold text-navy-900 dark:text-slate-100">
+                  Team Chat VDM-Tokyo
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Pilih room di sebelah kiri untuk mulai berdiskusi. Kirim nomor SMARTPIT atau resi untuk memunculkan kartu pelanggan &amp; tracking Kuroneko Yamato otomatis.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    variant="electric"
+                    size="sm"
+                    onClick={() => {
+                      setRoom("general");
+                      setMobileView("chat");
+                    }}
+                  >
+                    Buka #Umum
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRoomModalOpen(true)}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Buat Room
+                  </Button>
+                </div>
+              </div>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500 dark:text-slate-400">
+                <Link
+                  href="/tracking"
+                  className="inline-flex items-center gap-1.5 hover:text-electric-600 dark:hover:text-blue-400"
+                >
+                  <Truck className="h-3.5 w-3.5" />
+                  Tracking Paket
+                </Link>
+                <Link
+                  href="/customers"
+                  className="inline-flex items-center gap-1.5 hover:text-electric-600 dark:hover:text-blue-400"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Data Pelanggan
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Room Header with Back / Close Chat Button (works on both desktop & mobile) */}
+              <div className="flex min-w-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:px-4">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoom(null);
+                      setMobileView("rooms");
+                    }}
+                    className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    aria-label="Kembali / Tutup chat"
+                    title="Kembali / Tutup chat"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    {otherRoomsUnread > 0 && (
+                      <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-bold text-white shadow-sm lg:hidden">
+                        {otherRoomsUnread > 9 ? "9+" : otherRoomsUnread}
+                      </span>
+                    )}
+                  </button>
+                  <div className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-white sm:flex ${getAvatarColor(activeRoom.label)}`}>
+                    <Hash className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-navy-900 dark:text-slate-100">
+                      {activeRoom.label}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {activeRoom.topic}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 sm:px-2.5 sm:text-[11px]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 sm:h-2 sm:w-2" />
+                    Live
                   </span>
-                )}
-              </button>
-              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-electric-50 text-electric-600 dark:bg-electric-500/15 dark:text-blue-400 sm:flex">
-                <Hash className="h-4 w-4" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fetchRooms(false);
+                      void fetchMessages(activeRoom.key);
+                    }}
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                    title="Refresh percakapan"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                  </button>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-bold text-navy-900 dark:text-slate-100">
-                  #{activeRoom?.label ?? "Umum"}
-                </p>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  {activeRoom?.topic ?? "—"}
-                </p>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 sm:px-2.5 sm:text-[11px]">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 sm:h-2 sm:w-2" />
-                Live
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void fetchRooms(false);
-                  void fetchMessages(room);
-                }}
-                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                title="Refresh percakapan"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-          </div>
 
           {/* Message Stream Canvas */}
           <div className="min-h-0 flex-1 overflow-y-auto bg-[#EEF2F7] px-3 py-4 dark:bg-[#0B1220] sm:px-5">
@@ -1048,6 +1129,8 @@ export function ChatRoomClient({
               <span className="hidden sm:inline">Kirim</span>
             </Button>
           </form>
+            </>
+          )}
         </div>
       </Card>
 
