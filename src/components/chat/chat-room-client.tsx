@@ -125,7 +125,7 @@ export function ChatRoomClient({
   currentUserId: string;
   currentRoleCode: string | null;
   initialRooms: ChatRoomMeta[];
-  initialRoom: string;
+  initialRoom: string | null;
   initialMessages: ChatMessage[];
   initialReads?: Record<string, ChatReadReceipt>;
 }) {
@@ -133,7 +133,9 @@ export function ChatRoomClient({
   const [room, setRoom] = useState<string | null>(initialRoom);
   const [roomSearch, setRoomSearch] = useState("");
   const [roomFilter, setRoomFilter] = useState<"all" | "unread">("all");
-  const [mobileView, setMobileView] = useState<"chat" | "rooms">("chat");
+  const [mobileView, setMobileView] = useState<"chat" | "rooms">(
+    initialRoom ? "chat" : "rooms"
+  );
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [reads, setReads] = useState<Record<string, ChatReadReceipt>>(initialReads);
   const [text, setText] = useState("");
@@ -212,6 +214,13 @@ export function ChatRoomClient({
 
   useEffect(() => {
     setReplyTo(null);
+    // Sync active room state to URL so refresh stays on the exact room or closed list
+    if (typeof window !== "undefined") {
+      const nextUrl = room ? `/chat?room=${encodeURIComponent(room)}` : "/chat?room=none";
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.replaceState(null, "", nextUrl);
+      }
+    }
     if (room) {
       void (async () => {
         await fetchMessages(room, room === initialRoom && messages.length > 0);

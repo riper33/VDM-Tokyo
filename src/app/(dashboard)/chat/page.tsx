@@ -11,7 +11,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function ChatPage() {
+const ROOM_KEY_REGEX = /^[a-z0-9][a-z0-9-]{0,48}$/;
+
+export default async function ChatPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ room?: string }>;
+}) {
   const session = await getSessionContext();
   if (!session) redirect("/login");
   if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
@@ -22,34 +28,54 @@ export default async function ChatPage() {
     );
   }
 
+  const sp = await searchParams;
+  const rawRoom = sp.room?.trim() ?? "";
+  const isClosed = rawRoom === "none";
+  const requestedRoom =
+    !isClosed && ROOM_KEY_REGEX.test(rawRoom) ? rawRoom : "general";
+
   const admin = createAdminClient();
-  const [{ data: roomSetting }, { data: msgSetting }, { data: readSetting }] = await Promise.all([
-    admin
-      .from("system_settings")
-      .select("value")
-      .eq("setting_key", "team_chat_rooms")
-      .maybeSingle(),
-    admin
-      .from("system_settings")
-      .select("value")
-      .eq("setting_key", "team_chat_room:general")
-      .maybeSingle(),
-    admin
-      .from("system_settings")
-      .select("value")
-      .eq("setting_key", "team_chat_reads:general")
-      .maybeSingle(),
-  ]);
+  const [{ data: roomSetting }, { data: msgSetting }, { data: readSetting }] =
+    await Promise.all([
+      admin
+        .from("system_settings")
+        .select("value")
+        .eq("setting_key", "team_chat_rooms")
+        .maybeSingle(),
+      isClosed
+        ? Promise.resolve({ data: null })
+        : admin
+            .from("system_settings")
+            .select("value")
+            .eq("setting_key", `team_chat_room:${requestedRoom}`)
+            .maybeSingle(),
+      isClosed
+        ? Promise.resolve({ data: null })
+        : admin
+            .from("system_settings")
+            .select("value")
+            .eq("setting_key", `team_chat_reads:${requestedRoom}`)
+            .maybeSingle(),
+    ]);
 
   const customRooms = Array.isArray(roomSetting?.value)
     ? (roomSetting.value as unknown as ChatRoomMeta[])
     : [];
+  const allRooms = [...DEFAULT_CHAT_ROOMS, ...customRooms];
 
-  const initialMessages = Array.isArray(msgSetting?.value)
-    ? (msgSetting.value as unknown as ChatMessage[])
-    : [];
+  const resolvedRoom = isClosed
+    ? null
+    : allRooms.some((r) => r.key === requestedRoom)
+      ? requestedRoom
+      : "general";
+
+  const initialMessages =
+    resolvedRoom && Array.isArray(msgSetting?.value)
+      ? (msgSetting.value as unknown as ChatMessage[])
+      : [];
 
   const initialReads =
+    resolvedRoom &&
     readSetting?.value &&
     typeof readSetting.value === "object" &&
     !Array.isArray(readSetting.value)
@@ -60,8 +86,8 @@ export default async function ChatPage() {
     <ChatRoomClient
       currentUserId={session.userId}
       currentRoleCode={session.roleCode}
-      initialRooms={[...DEFAULT_CHAT_ROOMS, ...customRooms]}
-      initialRoom="general"
+      initialRooms={allRooms}
+      initialRoom={resolvedRoom}
       initialMessages={initialMessages}
       initialReads={initialReads}
     />
