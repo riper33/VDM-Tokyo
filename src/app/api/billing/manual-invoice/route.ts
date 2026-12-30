@@ -12,6 +12,7 @@ const ManualInvoiceSchema = z.object({
   mark_paid: z.boolean().optional(),
   payment_method_id: z.string().uuid().optional().nullable(),
   reference_number: z.string().max(120).optional(),
+  proof_storage_path: z.string().max(300).optional().nullable(),
 });
 
 export async function POST(request: NextRequest) {
@@ -44,6 +45,7 @@ export async function POST(request: NextRequest) {
     mark_paid,
     payment_method_id,
     reference_number,
+    proof_storage_path,
   } = parsed.data;
 
   const supabase = await createClient();
@@ -110,6 +112,7 @@ export async function POST(request: NextRequest) {
       amount: amount_due,
       payment_date: now.toISOString(),
       reference_number: reference_number?.trim() || null,
+      proof_storage_path: proof_storage_path?.trim() || null,
       notes: notes?.trim() || "Pembayaran dicatat langsung saat buat invoice",
       verification_status: "VERIFIED",
       verified_by: session.userId,

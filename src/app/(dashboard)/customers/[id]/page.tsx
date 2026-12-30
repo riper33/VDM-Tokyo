@@ -1,11 +1,10 @@
 import { notFound, redirect } from "next/navigation";
-import Link from "next/link";
-import { Receipt, LifeBuoy, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { BackNavigationBar } from "@/components/customers/back-nav";
+import { CustomerDetailActions } from "@/components/customers/customer-detail-actions";
 import {
   formatCurrencyJPY,
   formatDateTimeID,
@@ -44,7 +43,7 @@ export default async function CustomerDetailPage({
 
   if (!customer) notFound();
 
-  const [invoicesRes, paymentsRes, ticketsRes, waRes] = await Promise.all([
+  const [invoicesRes, paymentsRes, ticketsRes, waRes, methodsRes, techRes] = await Promise.all([
     supabase
       .from("invoices")
       .select("*")
@@ -71,6 +70,16 @@ export default async function CustomerDetailPage({
       .eq("customer_id", id)
       .order("created_at", { ascending: false })
       .limit(20),
+    supabase
+      .from("payment_methods")
+      .select("id, name")
+      .eq("is_active", true)
+      .order("name"),
+    supabase
+      .from("technicians")
+      .select("id, technician_code, full_name")
+      .is("deleted_at", null)
+      .order("full_name"),
   ]);
 
   const { baseId, tag } = splitCustomerCode(customer.customer_code);
@@ -110,37 +119,31 @@ export default async function CustomerDetailPage({
           </p>
         </div>
 
-        {(canEditCustomer || canInputBilling || canCreateTicket) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {canInputBilling && (
-              <Link
-                href={`/billing?search=${encodeURIComponent(baseId)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
-              >
-                <Receipt className="h-3.5 w-3.5" />
-                Input Pembayaran
-              </Link>
-            )}
-            {canCreateTicket && (
-              <Link
-                href={`/tickets?search=${encodeURIComponent(baseId)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-600"
-              >
-                <LifeBuoy className="h-3.5 w-3.5" />
-                Lapor Kendala / Tukar Unit
-              </Link>
-            )}
-            {canEditCustomer && (
-              <Link
-                href={`/customers?search=${encodeURIComponent(baseId)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 shadow-sm transition hover:bg-slate-50"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit Pelanggan
-              </Link>
-            )}
-          </div>
-        )}
+        <CustomerDetailActions
+          customer={{
+            id: customer.id,
+            customer_code: customer.customer_code,
+            full_name: customer.full_name,
+            whatsapp_number: customer.whatsapp_number,
+            installation_address: customer.installation_address,
+            area_zone: customer.area_zone,
+            package_name: customer.package_name,
+            bandwidth_label: customer.bandwidth_label,
+            monthly_price: Number(customer.monthly_price ?? 0),
+            customer_status: customer.customer_status,
+            payment_status: customer.payment_status,
+            device_serial_number: customer.device_serial_number,
+            device_mac_address: customer.device_mac_address,
+            ip_address: customer.ip_address,
+            odp_odc_code: customer.odp_odc_code,
+            notes: customer.notes,
+          }}
+          paymentMethods={methodsRes.data ?? []}
+          technicians={techRes.data ?? []}
+          canEditCustomer={canEditCustomer}
+          canInputBilling={canInputBilling}
+          canCreateTicket={canCreateTicket}
+        />
       </div>
 
       {/* Info cards */}
@@ -238,10 +241,20 @@ export default async function CustomerDetailPage({
               <p className="text-slate-500">Belum ada pembayaran.</p>
             ) : (
               (paymentsRes.data ?? []).map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
+                <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
                   <div>
                     <p className="font-semibold text-navy-900">{p.payment_number}</p>
                     <p className="text-slate-500">{formatDateTimeID(p.payment_date)}</p>
+                    {p.proof_storage_path && p.proof_storage_path.startsWith("/api/proofs") && (
+                      <a
+                        href={p.proof_storage_path}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-block text-[11px] font-medium text-electric-600 hover:underline"
+                      >
+                        Lihat Bukti Foto
+                      </a>
+                    )}
                   </div>
                   <div className="text-right">
                     <p className="font-semibold">{formatCurrencyJPY(p.amount)}</p>
@@ -266,15 +279,28 @@ export default async function CustomerDetailPage({
             {(ticketsRes.data ?? []).length === 0 ? (
               <p className="text-slate-500">Belum ada tiket gangguan.</p>
             ) : (
-              (ticketsRes.data ?? []).map((t) => (
-                <div key={t.id} className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
+              (ticketsRes.data ?? []).map((t) => {
+                const proofMatch = t.description?.match(/\[Bukti:\s*(\/api\/proofs\?id=[0-9a-f-]+)\]/i);
+                return (
+                <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
                   <div>
                     <p className="font-semibold text-navy-900">{t.ticket_number} — {t.subject}</p>
                     <p className="text-slate-500">{t.category} · {formatDateTimeID(t.reported_at)}</p>
+                    {proofMatch && (
+                      <a
+                        href={proofMatch[1]}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-block text-[11px] font-medium text-electric-600 hover:underline"
+                      >
+                        Lihat Foto Kendala
+                      </a>
+                    )}
                   </div>
                   <Badge variant="info">{t.status}</Badge>
                 </div>
-              ))
+                );
+              })
             )}
           </CardContent>
         </Card>

@@ -13,6 +13,7 @@ import {
   X,
   Loader2,
   Upload,
+  Camera,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
@@ -101,6 +102,7 @@ export function BillingClient({
   const [manualMethodId, setManualMethodId] = useState(paymentMethods[0]?.id ?? "");
   const [manualRef, setManualRef] = useState("");
   const [manualNotes, setManualNotes] = useState("");
+  const [manualProof, setManualProof] = useState<File | null>(null);
   const [savingManual, setSavingManual] = useState(false);
 
   const [payInvoice, setPayInvoice] = useState<InvoiceItem | null>(null);
@@ -160,6 +162,19 @@ export function BillingClient({
     }
     setSavingManual(true);
     try {
+      let proofUrl: string | undefined;
+      if (manualProof) {
+        const fd = new FormData();
+        fd.append("file", manualProof);
+        fd.append("kind", "payment");
+        const upRes = await fetch("/api/proofs", { method: "POST", body: fd });
+        const upJson = await upRes.json();
+        if (!upRes.ok) {
+          toast.error(upJson.error || "Gagal mengunggah foto bukti.");
+          return;
+        }
+        proofUrl = upJson.url as string;
+      }
       const res = await fetch("/api/billing/manual-invoice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -171,6 +186,7 @@ export function BillingClient({
           payment_method_id: manualMarkPaid ? manualMethodId || null : null,
           reference_number: manualRef.trim() || undefined,
           notes: manualNotes.trim() || undefined,
+          proof_storage_path: proofUrl,
         }),
       });
       const json = await res.json();
@@ -188,6 +204,7 @@ export function BillingClient({
       setManualAmount("");
       setManualRef("");
       setManualNotes("");
+      setManualProof(null);
       router.refresh();
     } catch {
       toast.error("Terjadi kesalahan koneksi.");
@@ -709,6 +726,24 @@ export function BillingClient({
                   </div>
                 </div>
               )}
+
+              <div className="space-y-1">
+                <Label>Bukti Foto Pembayaran (Opsional)</Label>
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 hover:bg-slate-100">
+                  <Camera className="h-4 w-4 text-electric-500" />
+                  <span className="truncate">
+                    {manualProof
+                      ? manualProof.name
+                      : "Pilih foto bukti transfer / struk (maks 5 MB)"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    className="hidden"
+                    onChange={(e) => setManualProof(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              </div>
 
               <div className="space-y-1">
                 <Label>Catatan (Opsional)</Label>

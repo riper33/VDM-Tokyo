@@ -2,7 +2,7 @@
 
 import { useState, useMemo, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, LifeBuoy, X, Loader2, Search } from "lucide-react";
+import { Plus, LifeBuoy, X, Loader2, Search, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -51,6 +51,7 @@ export function TicketsClient({
   const [pickedCustomer, setPickedCustomer] = useState<PickedCustomer | null>(
     initialCustomer
   );
+  const [ticketProof, setTicketProof] = useState<File | null>(null);
   const [form, setForm] = useState({
     category: "ROUTER_PROBLEM",
     priority: "HIGH",
@@ -101,6 +102,7 @@ export function TicketsClient({
       assigned_technician_id: "",
     });
     setPickedCustomer(null);
+    setTicketProof(null);
     setOpen(true);
   }
 
@@ -112,11 +114,25 @@ export function TicketsClient({
     }
     setSaving(true);
     try {
+      let finalDescription = form.description.trim();
+      if (ticketProof) {
+        const fd = new FormData();
+        fd.append("file", ticketProof);
+        fd.append("kind", "ticket");
+        const upRes = await fetch("/api/proofs", { method: "POST", body: fd });
+        const upJson = await upRes.json();
+        if (!upRes.ok) {
+          toast.error(upJson.error || "Gagal mengunggah foto bukti.");
+          return;
+        }
+        finalDescription = `${finalDescription}\n\n[Bukti: ${upJson.url}]`;
+      }
       const res = await fetch("/api/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          description: finalDescription,
           customer_id: pickedCustomer.id,
           assigned_technician_id: form.assigned_technician_id || null,
         }),
@@ -128,6 +144,7 @@ export function TicketsClient({
       }
       toast.success("Tiket gangguan berhasil dibuat.");
       setOpen(false);
+      setTicketProof(null);
       router.refresh();
     } catch {
       toast.error("Terjadi kesalahan koneksi.");
@@ -276,8 +293,21 @@ export function TicketsClient({
                       <td className="py-3 pr-4">
                         <p className="font-medium text-slate-900">{t.subject}</p>
                         <p className="max-w-[240px] truncate text-slate-500">
-                          {t.description}
+                          {t.description.replace(/\[Bukti:[^\]]+\]/i, "").trim()}
                         </p>
+                        {(() => {
+                          const match = t.description?.match(/\[Bukti:\s*(\/api\/proofs\?id=[0-9a-f-]+)\]/i);
+                          return match ? (
+                            <a
+                              href={match[1]}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-0.5 inline-block text-[11px] font-medium text-electric-600 hover:underline"
+                            >
+                              Lihat Foto Bukti
+                            </a>
+                          ) : null;
+                        })()}
                       </td>
                       <td className="py-3 pr-4">
                         {t.technicians?.full_name ?? "Belum ditugaskan"}
@@ -422,6 +452,23 @@ export function TicketsClient({
                   placeholder="Tulis kronologi kendala, nomor seri lama, atau catatan pengiriman..."
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-electric-500 focus:outline-none"
                 />
+              </div>
+              <div className="space-y-1">
+                <Label>Bukti Foto Kendala / Unit (Opsional)</Label>
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 hover:bg-slate-100">
+                  <Camera className="h-4 w-4 text-amber-500" />
+                  <span className="truncate">
+                    {ticketProof
+                      ? ticketProof.name
+                      : "Pilih foto unit rusak / screenshot kendala (maks 5 MB)"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    className="hidden"
+                    onChange={(e) => setTicketProof(e.target.files?.[0] ?? null)}
+                  />
+                </label>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setOpen(false)}>
