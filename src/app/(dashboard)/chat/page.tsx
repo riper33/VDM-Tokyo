@@ -5,6 +5,7 @@ import { ChatRoomClient } from "@/components/chat/chat-room-client";
 import {
   DEFAULT_CHAT_ROOMS,
   type ChatMessage,
+  type ChatReadReceipt,
   type ChatRoomMeta,
 } from "@/lib/chat/types";
 
@@ -22,7 +23,7 @@ export default async function ChatPage() {
   }
 
   const admin = createAdminClient();
-  const [{ data: roomSetting }, { data: msgSetting }] = await Promise.all([
+  const [{ data: roomSetting }, { data: msgSetting }, { data: readSetting }] = await Promise.all([
     admin
       .from("system_settings")
       .select("value")
@@ -32,6 +33,11 @@ export default async function ChatPage() {
       .from("system_settings")
       .select("value")
       .eq("setting_key", "team_chat_room:general")
+      .maybeSingle(),
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", "team_chat_reads:general")
       .maybeSingle(),
   ]);
 
@@ -43,6 +49,13 @@ export default async function ChatPage() {
     ? (msgSetting.value as unknown as ChatMessage[])
     : [];
 
+  const initialReads =
+    readSetting?.value &&
+    typeof readSetting.value === "object" &&
+    !Array.isArray(readSetting.value)
+      ? (readSetting.value as unknown as Record<string, ChatReadReceipt>)
+      : {};
+
   return (
     <ChatRoomClient
       currentUserId={session.userId}
@@ -50,6 +63,7 @@ export default async function ChatPage() {
       initialRooms={[...DEFAULT_CHAT_ROOMS, ...customRooms]}
       initialRoom="general"
       initialMessages={initialMessages}
+      initialReads={initialReads}
     />
   );
 }

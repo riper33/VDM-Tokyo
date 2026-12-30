@@ -2,11 +2,20 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { ChatAttachment, ChatMessage } from "@/lib/chat/types";
+import type { ChatAttachment, ChatMessage, ChatReadReceipt } from "@/lib/chat/types";
 import type { Json } from "@/types/database";
 
 const MAX_MESSAGES = 300;
 const ROOM_KEY_REGEX = /^[a-z0-9][a-z0-9-]{0,48}$/;
+
+function readsKeyForRoom(room: string): string {
+  return `team_chat_reads:${room}`;
+}
+
+function parseReads(raw: unknown): Record<string, ChatReadReceipt> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return raw as Record<string, ChatReadReceipt>;
+}
 
 const SendSchema = z.object({
   room: z.string().trim().regex(ROOM_KEY_REGEX, "Room tidak valid."),
@@ -49,18 +58,54 @@ export async function GET(request: NextRequest) {
   }
 
   const admin = createAdminClient();
-  const { data } = await admin
-    .from("system_settings")
-    .select("value")
-    .eq("setting_key", settingKeyForRoom(room))
-    .maybeSingle();
+  const readsKey = readsKeyForRoom(room);
+  const [{ data }, { data: readsData }] = await Promise.all([
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", settingKeyForRoom(room))
+      .maybeSingle(),
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", readsKey)
+      .maybeSingle(),
+  ]);
 
   const messages = Array.isArray(data?.value)
     ? (data.value as unknown as ChatMessage[])
     : [];
 
+  const reads = parseReads(readsData?.value);
+  const latestMsg = messages[messages.length - 1];
+  const myRead = reads[session.userId];
+  const needsReadUpdate =
+    latestMsg &&
+    (!myRead || myRead.last_read_at < latestMsg.created_at);
+
+  if (needsReadUpdate) {
+    const nowIso = new Date().toISOString();
+    reads[session.userId] = {
+      user_id: session.userId,
+      name: session.fullName || session.email,
+      last_read_at: nowIso,
+    };
+    await admin.from("system_settings").upsert(
+      {
+        setting_key: readsKey,
+        category: "team_chat",
+        description: `Tanda baca room chat internal: ${room}`,
+        is_public: false,
+        value: reads as unknown as NonNullable<Json>,
+        updated_by: session.userId,
+        updated_at: nowIso,
+      },
+      { onConflict: "setting_key" }
+    );
+  }
+
   return NextResponse.json(
-    { room, messages },
+    { room, messages, reads },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
@@ -173,7 +218,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: upsertErr.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, message: newMessage, messages: nextMessages });
+    const readsKey = readsKeyForRoom(room);
+    const { data: readsData } = await admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", readsKey)
+      .maybeSingle();
+    const reads = parseReads(readsData?.value);
+    reads[session.userId] = {
+      user_id: session.userId,
+      name: session.fullName || session.email,
+      last_read_at: newMessage.created_at,
+    };
+    await admin.from("system_settings").upsert(
+      {
+        setting_key: readsKey,
+        category: "team_chat",
+        description: `Tanda baca room chat internal: ${room}`,
+        is_public: false,
+        value: reads as unknown as NonNullable<Json>,
+        updated_by: session.userId,
+        updated_at: newMessage.created_at,
+      },
+      { onConflict: "setting_key" }
+    );
+
+    return NextResponse.json({ ok: true, message: newMessage, messages: nextMessages, reads });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Gagal mengirim pesan." },

@@ -47,6 +47,12 @@ export interface ChatReplyRef {
   created_at?: string;
 }
 
+export interface ChatReadReceipt {
+  user_id: string;
+  name: string;
+  last_read_at: string;
+}
+
 export interface ChatMessage {
   id: string;
   room: string;
