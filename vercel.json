@@ -8,10 +8,6 @@
     {
       "path": "/api/cron/whatsapp",
       "schedule": "0 2 * * *"
-    },
-    {
-      "path": "/api/cron/chat-files-cleanup",
-      "schedule": "0 3 * * *"
     }
   ]
 }

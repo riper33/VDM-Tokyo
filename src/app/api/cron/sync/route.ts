@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { runCustomerSync } from "@/lib/sync/engine";
+import { cleanupExpiredChatFiles } from "@/lib/chat/cleanup";
 
 export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET?.trim();
@@ -17,9 +18,20 @@ export async function GET(request: NextRequest) {
       triggeredByEmail: "cron@vdm-tokyo.local",
     });
 
-    return NextResponse.json(result, {
-      status: result.status === "FAILED" ? 502 : 200,
-    });
+    // Piggyback daily 2-month chat file cleanup so vercel.json stays within 2 cron jobs (Hobby plan)
+    let chatFileCleanup: unknown = null;
+    try {
+      chatFileCleanup = await cleanupExpiredChatFiles();
+    } catch (cleanupErr) {
+      chatFileCleanup = {
+        error: cleanupErr instanceof Error ? cleanupErr.message : "Cleanup gagal",
+      };
+    }
+
+    return NextResponse.json(
+      { ...result, chatFileCleanup },
+      { status: result.status === "FAILED" ? 502 : 200 }
+    );
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Cron sinkronisasi gagal.";
