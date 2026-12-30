@@ -441,27 +441,28 @@ export function ChatRoomClient({
         </Button>
       </div>
 
-      {/* Main Split Chat Container (native single-pane switch on mobile, split on desktop) */}
+      {/* Main Single-Pane Chat Container (starts directly in #Umum on both mobile & desktop) */}
       <Card
-        className="grid h-[calc(100dvh-82px)] min-h-[460px] w-full min-w-0 grid-cols-1 overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)] lg:grid-cols-12"
+        className="grid h-[calc(100dvh-82px)] min-h-[460px] w-full min-w-0 grid-cols-1 overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:h-[calc(100vh-188px)]"
       >
-        {/* Left: Channel / Room List (shown full-screen on mobile only when mobileView === "rooms") */}
+        {/* Full-Width Channel / Room List (opened via Back button in chat header) */}
         <div
           className={`${
             mobileView === "rooms" ? "flex" : "hidden"
-          } min-h-0 min-w-0 flex-col border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:col-span-4 lg:flex lg:border-r xl:col-span-3`}
+          } min-h-0 min-w-0 flex-col bg-white dark:bg-slate-900`}
         >
-          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-3 dark:border-slate-800">
+          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-3 dark:border-slate-800 sm:px-4">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileView("chat")}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 lg:hidden"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Kembali ke chat"
+                title="Kembali ke chat"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
-              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 lg:text-[11px]">
+              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 <Users className="h-3.5 w-3.5" />
                 Pilih Room ({rooms.length})
               </span>
@@ -469,11 +470,11 @@ export function ChatRoomClient({
             <button
               type="button"
               onClick={() => setRoomModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-electric-50 px-2 py-1 text-xs font-semibold text-electric-700 transition hover:bg-electric-100 dark:bg-electric-500/15 dark:text-blue-300 lg:bg-transparent lg:p-1 lg:text-slate-500"
+              className="inline-flex items-center gap-1 rounded-lg bg-electric-50 px-2.5 py-1.5 text-xs font-semibold text-electric-700 transition hover:bg-electric-100 dark:bg-electric-500/15 dark:text-blue-300"
               title="Buat Room Baru"
             >
               <Plus className="h-4 w-4" />
-              <span className="lg:hidden">Buat</span>
+              <span>Buat Room</span>
             </button>
           </div>
 
@@ -560,7 +561,7 @@ export function ChatRoomClient({
                     <button
                       type="button"
                       onClick={() => void handleDeleteRoom(r)}
-                      className={`hidden rounded-md p-1 lg:group-hover:inline-flex ${
+                      className={`inline-flex rounded-md p-1.5 ${
                         active
                           ? "text-white/80 hover:bg-white/20"
                           : "text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-500/20"
@@ -576,11 +577,11 @@ export function ChatRoomClient({
           </div>
         </div>
 
-        {/* Right: Active Chat Pane (shown immediately on mobile starting at #Umum) */}
+        {/* Active Chat Pane (shown immediately starting at #Umum on both mobile & desktop) */}
         <div
           className={`${
             mobileView === "chat" ? "flex" : "hidden"
-          } min-h-0 min-w-0 flex-col lg:col-span-8 lg:flex xl:col-span-9`}
+          } min-h-0 min-w-0 flex-col`}
         >
           {/* Minimalist Room Header */}
           <div className="flex min-w-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 dark:border-slate-700/80 dark:bg-slate-900 sm:px-4">
@@ -588,13 +589,13 @@ export function ChatRoomClient({
               <button
                 type="button"
                 onClick={() => setMobileView("rooms")}
-                className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 lg:hidden"
+                className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Daftar Room"
-                title="Ganti Room"
+                title="Kembali ke daftar room"
               >
                 <ArrowLeft className="h-4 w-4" />
                 {otherRoomsUnread > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white shadow-sm">
                     {otherRoomsUnread > 9 ? "9+" : otherRoomsUnread}
                   </span>
                 )}
