@@ -5,6 +5,10 @@ export interface ChatRoomMeta {
   is_default?: boolean;
   created_by?: string | null;
   created_at?: string;
+  unread_count?: number;
+  last_message_text?: string | null;
+  last_message_sender?: string | null;
+  last_message_at?: string | null;
 }
 
 export const DEFAULT_CHAT_ROOMS: ChatRoomMeta[] = [

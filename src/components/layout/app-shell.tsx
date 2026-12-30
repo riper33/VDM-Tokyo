@@ -30,6 +30,7 @@ import {
 import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ExchangeRateBadge } from "@/components/layout/exchange-rate-badge";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -69,10 +70,49 @@ export function AppShell({ children, user }: AppShellProps) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [chatUnread, setChatUnread] = useState(0);
 
   useEffect(() => {
     setPendingHref(null);
   }, [pathname]);
+
+  useEffect(() => {
+    if (
+      user.roleCode === "STAFF_VIEWER" ||
+      user.roleCode === "AFFILIATE_VIEWER"
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    async function pollUnread() {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/chat/rooms", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        if (typeof json.totalUnread === "number") {
+          setChatUnread(json.totalUnread);
+        }
+      } catch {
+        // Ignore transient hiccups
+      }
+    }
+
+    function handleUnreadEvent(e: Event) {
+      const detail = (e as CustomEvent<number>).detail;
+      if (typeof detail === "number") setChatUnread(detail);
+    }
+
+    void pollUnread();
+    const timer = setInterval(pollUnread, 15000);
+    window.addEventListener("vdm-chat-unread-updated", handleUnreadEvent);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("vdm-chat-unread-updated", handleUnreadEvent);
+    };
+  }, [user.roleCode]);
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
     if (user.roleCode === "SUPER_ADMIN") return true;
@@ -143,6 +183,11 @@ export function AppShell({ children, user }: AppShellProps) {
                       {(user.roleCode && item.labelByRole?.[user.roleCode]) ?? item.label}
                     </span>
                   </span>
+                  {item.href === "/chat" && chatUnread > 0 && !isPending && (
+                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
+                      {chatUnread > 99 ? "99+" : chatUnread}
+                    </span>
+                  )}
                   {isPending && (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-electric-200" />
                   )}
@@ -269,6 +314,7 @@ export function AppShell({ children, user }: AppShellProps) {
           </div>
           <div className="flex items-center gap-2">
             <ExchangeRateBadge />
+            <ThemeToggle />
             <span className="hidden rounded-full bg-electric-50 px-3 py-1 text-xs font-medium text-electric-700 md:inline-flex">
               {user.roleName ?? "Pending Role"}
             </span>

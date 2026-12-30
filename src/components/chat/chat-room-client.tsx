@@ -18,6 +18,7 @@ import {
   X,
   Check,
   CheckCheck,
+  Eye,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -86,11 +87,28 @@ function formatTime(iso: string): string {
   });
 }
 
+function formatShortDateOrTime(iso: string): string {
+  const now = new Date();
+  if (formatDateKey(iso) === formatDateKey(now.toISOString())) {
+    return formatTime(iso);
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+  }).format(new Date(iso));
+}
+
 function formatFullDateTime(iso: string): string {
   return new Intl.DateTimeFormat("id-ID", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(iso));
+}
+
+function emitUnreadUpdate(totalUnread: number) {
+  window.dispatchEvent(
+    new CustomEvent<number>("vdm-chat-unread-updated", { detail: totalUnread })
+  );
 }
 
 export function ChatRoomClient({
@@ -114,6 +132,7 @@ export function ChatRoomClient({
   const [reads, setReads] = useState<Record<string, ChatReadReceipt>>(initialReads);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [infoMessage, setInfoMessage] = useState<ChatMessage | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -127,6 +146,7 @@ export function ChatRoomClient({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const prevUnreadRef = useRef<Record<string, number>>({});
   const canDeleteRoom =
     currentRoleCode === "SUPER_ADMIN" || currentRoleCode === "ADMIN";
 
@@ -147,12 +167,38 @@ export function ChatRoomClient({
     }
   }
 
-  async function fetchRooms() {
+  async function fetchRooms(notifyNew = false) {
     try {
       const res = await fetch("/api/chat/rooms", { cache: "no-store" });
       if (!res.ok) return;
       const json = await res.json();
-      if (Array.isArray(json.rooms)) setRooms(json.rooms);
+      if (Array.isArray(json.rooms)) {
+        const nextRooms: ChatRoomMeta[] = json.rooms;
+        if (notifyNew) {
+          for (const r of nextRooms) {
+            const cur = r.unread_count ?? 0;
+            const prev = prevUnreadRef.current[r.key] ?? 0;
+            if (r.key !== room && cur > prev) {
+              toast.info(`Pesan baru di #${r.label}`, {
+                description: r.last_message_sender
+                  ? `${r.last_message_sender}: ${r.last_message_text ?? ""}`
+                  : r.last_message_text ?? undefined,
+                action: {
+                  label: "Buka",
+                  onClick: () => setRoom(r.key),
+                },
+              });
+            }
+          }
+        }
+        const map: Record<string, number> = {};
+        for (const r of nextRooms) map[r.key] = r.unread_count ?? 0;
+        prevUnreadRef.current = map;
+        setRooms(nextRooms);
+      }
+      if (typeof json.totalUnread === "number") {
+        emitUnreadUpdate(json.totalUnread);
+      }
     } catch {
       // Ignore transient hiccup
     }
@@ -160,11 +206,14 @@ export function ChatRoomClient({
 
   useEffect(() => {
     setReplyTo(null);
-    void fetchMessages(room, room === initialRoom && messages.length > 0);
+    void (async () => {
+      await fetchMessages(room, room === initialRoom && messages.length > 0);
+      await fetchRooms(false);
+    })();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchMessages(room, true);
-        void fetchRooms();
+        void fetchRooms(true);
       }
     }, 5000);
     return () => clearInterval(timer);
@@ -175,7 +224,6 @@ export function ChatRoomClient({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, room]);
 
-  // Auto-resize composer textarea
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -183,10 +231,10 @@ export function ChatRoomClient({
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [text]);
 
-  function getReadersForMessage(msg: ChatMessage): string[] {
-    return Object.values(reads)
-      .filter((r) => r.user_id !== currentUserId && r.last_read_at >= msg.created_at)
-      .map((r) => r.name);
+  function getReadersForMessage(msg: ChatMessage): ChatReadReceipt[] {
+    return Object.values(reads).filter(
+      (r) => r.user_id !== currentUserId && r.last_read_at >= msg.created_at
+    );
   }
 
   function jumpToMessage(msgId: string) {
@@ -267,6 +315,7 @@ export function ChatRoomClient({
       }
       setText("");
       setReplyTo(null);
+      void fetchRooms(false);
     } catch {
       toast.error("Koneksi terputus. Coba kirim ulang.");
     } finally {
@@ -300,6 +349,7 @@ export function ChatRoomClient({
         return;
       }
       setMessages(json.messages ?? []);
+      void fetchRooms(false);
       toast.success("Pesan dihapus.");
     } catch {
       toast.error("Koneksi gagal.");
@@ -324,6 +374,7 @@ export function ChatRoomClient({
         return;
       }
       setRooms(json.rooms ?? rooms);
+      if (typeof json.totalUnread === "number") emitUnreadUpdate(json.totalUnread);
       setRoom(json.room.key);
       setNewRoomLabel("");
       setNewRoomTopic("");
@@ -351,6 +402,7 @@ export function ChatRoomClient({
       }
       const nextRooms: ChatRoomMeta[] = json.rooms ?? [];
       setRooms(nextRooms);
+      if (typeof json.totalUnread === "number") emitUnreadUpdate(json.totalUnread);
       if (room === target.key) setRoom("general");
       toast.success(`Room #${target.label} dihapus.`);
     } catch {
@@ -359,98 +411,129 @@ export function ChatRoomClient({
   }
 
   const activeRoom = rooms.find((r) => r.key === room) ?? rooms[0];
+  const infoReaders = infoMessage ? getReadersForMessage(infoMessage) : [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+    <div className="space-y-3">
+      {/* Compact Page Title */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">Team Chat Room</h2>
-          <p className="text-sm text-slate-500">
-            Komunikasi internal tim, reply pesan, dan pelacakan resi otomatis.
+          <h2 className="text-xl font-bold text-navy-900 dark:text-slate-100">
+            Team Chat
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Klik tanda centang pada pesan Anda untuk melihat siapa saja yang sudah membaca.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void fetchRooms();
-              void fetchMessages(room);
-            }}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-          <Button
-            type="button"
-            variant="electric"
-            size="sm"
-            onClick={() => setRoomModalOpen(true)}
-          >
-            <Plus className="h-4 w-4" />
-            Buat Room Baru
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="electric"
+          size="sm"
+          onClick={() => setRoomModalOpen(true)}
+        >
+          <Plus className="h-4 w-4" />
+          Buat Room
+        </Button>
       </div>
 
+      {/* Main Split Chat Container */}
       <Card
-        className="grid overflow-hidden border-slate-200/90 shadow-sm lg:grid-cols-12"
-        style={{ height: "calc(100vh - 195px)", minHeight: "540px" }}
+        className="grid overflow-hidden border-slate-200/90 shadow-sm dark:border-slate-700/80 dark:bg-slate-900 lg:grid-cols-12"
+        style={{ height: "calc(100vh - 188px)", minHeight: "540px" }}
       >
-        {/* Channels Sidebar */}
-        <div className="flex flex-col border-b border-slate-200 bg-white lg:col-span-3 lg:border-b-0 lg:border-r">
-          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-3">
-            <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+        {/* Left: Channel / Room List */}
+        <div className="flex flex-col border-b border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-900 lg:col-span-4 xl:col-span-3 lg:border-b-0 lg:border-r">
+          <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800">
+            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <Users className="h-3.5 w-3.5" />
-              Channel ({rooms.length})
-            </p>
+              Room ({rooms.length})
+            </span>
             <button
               type="button"
               onClick={() => setRoomModalOpen(true)}
-              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900"
+              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               title="Buat Room Baru"
             >
               <Plus className="h-4 w-4" />
             </button>
           </div>
+
           <div className="flex gap-1.5 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto">
             {rooms.map((r) => {
               const active = room === r.key;
+              const unread = active ? 0 : r.unread_count ?? 0;
               return (
                 <div
                   key={r.key}
-                  className={`group flex shrink-0 items-center justify-between gap-1 rounded-xl px-3 py-2.5 transition ${
+                  className={`group flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 transition ${
                     active
                       ? "bg-electric-500 text-white shadow-sm"
-                      : "text-slate-700 hover:bg-slate-100"
+                      : unread > 0
+                        ? "bg-electric-50/70 text-navy-900 hover:bg-electric-100/70 dark:bg-electric-500/15 dark:text-slate-100 dark:hover:bg-electric-500/25"
+                        : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => setRoom(r.key)}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-                          active
-                            ? "bg-white/20 text-white"
-                            : "bg-slate-100 text-slate-500 group-hover:bg-white"
-                        }`}
-                      >
-                        <Hash className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="truncate">{r.label}</span>
-                    </span>
                     <span
-                      className={`mt-1 hidden truncate pl-8 text-[11px] lg:block ${
-                        active ? "text-white/85" : "text-slate-500"
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"
                       }`}
                     >
-                      {r.topic}
+                      <Hash className="h-4 w-4" />
                     </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={`truncate text-sm ${
+                            unread > 0 ? "font-bold" : "font-semibold"
+                          }`}
+                        >
+                          {r.label}
+                        </span>
+                        {r.last_message_at && (
+                          <span
+                            className={`hidden shrink-0 text-[10px] lg:inline ${
+                              active
+                                ? "text-white/80"
+                                : unread > 0
+                                  ? "font-semibold text-electric-600 dark:text-blue-400"
+                                  : "text-slate-400"
+                            }`}
+                          >
+                            {formatShortDateOrTime(r.last_message_at)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 hidden items-center justify-between gap-2 lg:flex">
+                        <span
+                          className={`truncate text-[11px] ${
+                            active
+                              ? "text-white/85"
+                              : unread > 0
+                                ? "font-medium text-slate-700 dark:text-slate-200"
+                                : "text-slate-500 dark:text-slate-400"
+                          }`}
+                        >
+                          {r.last_message_text
+                            ? `${r.last_message_sender ? `${r.last_message_sender}: ` : ""}${r.last_message_text}`
+                            : r.topic}
+                        </span>
+                        {unread > 0 && (
+                          <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white shadow-sm">
+                            {unread > 99 ? "99+" : unread}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </button>
+
                   {canDeleteRoom && !r.is_default && (
                     <button
                       type="button"
@@ -458,7 +541,7 @@ export function ChatRoomClient({
                       className={`hidden rounded-md p-1 lg:group-hover:inline-flex ${
                         active
                           ? "text-white/80 hover:bg-white/20"
-                          : "text-slate-400 hover:bg-red-100 hover:text-red-600"
+                          : "text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-500/20"
                       }`}
                       title="Hapus Room"
                     >
@@ -471,54 +554,56 @@ export function ChatRoomClient({
           </div>
         </div>
 
-        {/* Chat Area */}
-        <div className="flex min-h-0 flex-col lg:col-span-9">
-          {/* Room Header with Topic */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
+        {/* Right: Active Chat Pane */}
+        <div className="flex min-h-0 flex-col lg:col-span-8 xl:col-span-9">
+          {/* Minimalist Room Header */}
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-700/80 dark:bg-slate-900">
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-electric-50 text-electric-600">
-                <Hash className="h-4.5 w-4.5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-electric-50 text-electric-600 dark:bg-electric-500/15 dark:text-blue-400">
+                <Hash className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-navy-900">
+                <p className="truncate text-sm font-bold text-navy-900 dark:text-slate-100">
                   {activeRoom?.label ?? "Umum"}
                 </p>
-                <p className="truncate text-[11px] text-slate-500">
+                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {activeRoom?.topic ?? "—"}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600 sm:inline-flex">
-                <CheckCheck className="h-3.5 w-3.5 text-electric-500" />
-                Dibaca · ✓✓
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Live
               </span>
-              <Badge variant="success">Live · 5s</Badge>
+              <button
+                type="button"
+                onClick={() => {
+                  void fetchRooms(false);
+                  void fetchMessages(room);
+                }}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                title="Refresh percakapan"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              </button>
             </div>
           </div>
 
-          {/* Scrollable Message Stream (WhatsApp/Telegram canvas) */}
-          <div
-            className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
-            style={{
-              backgroundColor: "#EEF2F7",
-              backgroundImage:
-                "radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px)",
-              backgroundSize: "18px 18px",
-            }}
-          >
+          {/* Message Stream Canvas */}
+          <div className="min-h-0 flex-1 overflow-y-auto bg-[#EEF2F7] px-3 py-4 dark:bg-[#0B1220] sm:px-5">
             {loading && messages.length === 0 ? (
-              <div className="flex h-40 items-center justify-center text-xs text-slate-500">
+              <div className="flex h-40 items-center justify-center text-xs text-slate-500 dark:text-slate-400">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 Memuat percakapan...
               </div>
             ) : messages.length === 0 ? (
-              <div className="mx-auto mt-10 max-w-md rounded-2xl border border-dashed border-slate-300 bg-white/90 px-5 py-6 text-center text-xs text-slate-500 shadow-sm">
-                <p className="font-semibold text-navy-900">
+              <div className="mx-auto mt-12 max-w-sm rounded-2xl border border-dashed border-slate-300 bg-white/90 px-5 py-6 text-center text-xs text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-400">
+                <p className="font-semibold text-navy-900 dark:text-slate-100">
                   Belum ada pesan di #{activeRoom?.label}
                 </p>
                 <p className="mt-1">
-                  Mulai diskusi dengan tim atau kirim nomor SMARTPIT / resi untuk memunculkan kartu tracking otomatis.
+                  Kirim pesan atau tempel nomor SMARTPIT / resi untuk tracking otomatis.
                 </p>
               </div>
             ) : (
@@ -533,12 +618,13 @@ export function ChatRoomClient({
                 const canDeleteMsg = isMine || currentRoleCode === "SUPER_ADMIN";
                 const readers = isMine ? getReadersForMessage(m) : [];
                 const isRead = readers.length > 0;
+                const hasAttachments = Boolean(m.attachments && m.attachments.length > 0);
 
                 return (
                   <div key={m.id}>
                     {showDateDivider && (
                       <div className="my-4 flex items-center justify-center">
-                        <span className="rounded-full border border-slate-200/80 bg-white/95 px-3.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm backdrop-blur-sm">
+                        <span className="rounded-full border border-slate-200/90 bg-white/95 px-3 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                           {formatDateDivider(m.created_at)}
                         </span>
                       </div>
@@ -549,10 +635,12 @@ export function ChatRoomClient({
                       className={`group flex w-full items-end gap-2 rounded-xl px-1 py-0.5 transition-colors ${
                         isGroupStart ? "mt-3" : "mt-1"
                       } ${isMine ? "justify-end" : "justify-start"} ${
-                        isHighlighted ? "bg-amber-200/50 ring-2 ring-amber-300/80" : ""
+                        isHighlighted
+                          ? "bg-amber-200/50 ring-2 ring-amber-300/80 dark:bg-amber-500/20"
+                          : ""
                       }`}
                     >
-                      {/* Avatar for other users on the LEFT */}
+                      {/* Avatar on LEFT for others */}
                       {!isMine && (
                         <div className="w-8 shrink-0">
                           {isGroupStart && (
@@ -566,16 +654,24 @@ export function ChatRoomClient({
                         </div>
                       )}
 
-                      {/* Hover Action Bar on the LEFT of own bubble */}
+                      {/* Hover Toolbar (left of own bubble) */}
                       {isMine && (
-                        <div className="mb-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/95 px-1.5 py-0.5 shadow-sm group-hover:flex">
+                        <div className="mb-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-slate-200/90 bg-white px-1.5 py-0.5 shadow-sm group-hover:flex dark:border-slate-700 dark:bg-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setInfoMessage(m)}
+                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-electric-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                            title="Info dibaca oleh siapa"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
                               setReplyTo(m);
                               inputRef.current?.focus();
                             }}
-                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-electric-600"
+                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-electric-600 dark:text-slate-300 dark:hover:bg-slate-700"
                             title="Balas pesan"
                           >
                             <Reply className="h-3.5 w-3.5" />
@@ -586,7 +682,7 @@ export function ChatRoomClient({
                               await navigator.clipboard.writeText(m.text);
                               toast.success("Pesan disalin.");
                             }}
-                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900"
+                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-300 dark:hover:bg-slate-700"
                             title="Salin teks"
                           >
                             <Copy className="h-3.5 w-3.5" />
@@ -595,7 +691,7 @@ export function ChatRoomClient({
                             <button
                               type="button"
                               onClick={() => void handleDeleteMessage(m)}
-                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/20"
                               title="Hapus pesan"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -604,219 +700,223 @@ export function ChatRoomClient({
                         </div>
                       )}
 
-                      {/* Bubble + Attachments wrapper */}
+                      {/* Unified Bubble Container */}
                       <div
-                        className={`flex max-w-[82%] flex-col sm:max-w-[70%] ${
-                          isMine ? "items-end" : "items-start"
-                        }`}
+                        className={`flex max-w-[85%] flex-col sm:max-w-[68%] ${
+                          hasAttachments ? "w-full sm:w-[340px]" : ""
+                        } ${isMine ? "items-end" : "items-start"}`}
                       >
                         <div
-                          className={`relative w-fit max-w-full px-3.5 py-2 shadow-sm ${
+                          className={`w-full overflow-hidden shadow-sm ${
                             isMine
                               ? `bg-electric-500 text-white ${
                                   isGroupStart
                                     ? "rounded-2xl rounded-tr-sm"
                                     : "rounded-2xl rounded-r-md"
                                 }`
-                              : `border border-slate-200/80 bg-white text-slate-800 ${
+                              : `border border-slate-200/80 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 ${
                                   isGroupStart
                                     ? "rounded-2xl rounded-tl-sm"
                                     : "rounded-2xl rounded-l-md"
                                 }`
                           }`}
                         >
-                          {/* Sender Name & Role (others only, first in group) */}
-                          {!isMine && isGroupStart && (
-                            <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-bold text-navy-900">
-                                {m.sender_name}
-                              </span>
-                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                                {m.sender_role}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Quoted / Stitched Reply inside bubble */}
-                          {m.reply_to && (
-                            <button
-                              type="button"
-                              onClick={() => jumpToMessage(m.reply_to!.id)}
-                              className={`mb-1.5 flex w-full min-w-[160px] max-w-full items-center gap-2 rounded-lg border-l-[3px] px-2.5 py-1.5 text-left text-xs transition ${
-                                isMine
-                                  ? "border-white/90 bg-white/15 hover:bg-white/25"
-                                  : "border-electric-500 bg-electric-50/80 hover:bg-electric-100/70"
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <span
-                                  className={`block truncate text-[11px] font-semibold ${
-                                    isMine ? "text-white" : "text-electric-700"
-                                  }`}
-                                >
-                                  {m.reply_to.sender_name}
+                          <div className="px-3.5 py-2">
+                            {/* Sender Name & Role (others only) */}
+                            {!isMine && isGroupStart && (
+                              <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-navy-900 dark:text-blue-300">
+                                  {m.sender_name}
                                 </span>
-                                <span
-                                  className={`block truncate text-[11px] ${
-                                    isMine ? "text-white/80" : "text-slate-600"
-                                  }`}
-                                >
-                                  {m.reply_to.text}
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                                  {m.sender_role}
                                 </span>
                               </div>
-                            </button>
-                          )}
+                            )}
 
-                          {/* Message Text + Inline Timestamp & Read Receipt */}
-                          <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
-                            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
-                              {m.text}
-                            </p>
-                            <span
-                              className={`inline-flex shrink-0 items-center gap-1 self-end pb-[1px] text-[10px] ${
-                                isMine ? "text-white/80" : "text-slate-400"
-                              }`}
-                              title={
-                                isMine
-                                  ? isRead
-                                    ? `Dibaca oleh ${readers.join(", ")} · ${formatFullDateTime(m.created_at)}`
-                                    : `Terkirim · ${formatFullDateTime(m.created_at)}`
-                                  : formatFullDateTime(m.created_at)
-                              }
-                            >
-                              <span>{formatTime(m.created_at)}</span>
-                              {isMine &&
-                                (isRead ? (
-                                  <CheckCheck className="h-3.5 w-3.5 text-sky-200" />
-                                ) : (
-                                  <Check className="h-3.5 w-3.5 text-white/75" />
-                                ))}
-                            </span>
-                          </div>
-                        </div>
+                            {/* Reply Quote */}
+                            {m.reply_to && (
+                              <button
+                                type="button"
+                                onClick={() => jumpToMessage(m.reply_to!.id)}
+                                className={`mb-1.5 flex w-full items-center rounded-lg border-l-[3px] px-2.5 py-1.5 text-left text-xs transition ${
+                                  isMine
+                                    ? "border-white/90 bg-white/15 hover:bg-white/25"
+                                    : "border-electric-500 bg-electric-50/80 hover:bg-electric-100/70 dark:bg-slate-700/70 dark:hover:bg-slate-700"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <span
+                                    className={`block truncate text-[11px] font-semibold ${
+                                      isMine
+                                        ? "text-white"
+                                        : "text-electric-700 dark:text-blue-300"
+                                    }`}
+                                  >
+                                    {m.reply_to.sender_name}
+                                  </span>
+                                  <span
+                                    className={`block truncate text-[11px] ${
+                                      isMine
+                                        ? "text-white/80"
+                                        : "text-slate-600 dark:text-slate-300"
+                                    }`}
+                                  >
+                                    {m.reply_to.text}
+                                  </span>
+                                </div>
+                              </button>
+                            )}
 
-                        {/* Auto-attached SMARTPIT / Tracking Context Cards */}
-                        {m.attachments && m.attachments.length > 0 && (
-                          <div
-                            className={`mt-1.5 w-full min-w-[260px] max-w-sm space-y-2 ${
-                              isMine ? "self-end" : "self-start"
-                            }`}
-                          >
-                            {m.attachments.map((att) => {
-                              const { baseId, tag } = splitCustomerCode(att.customer_code);
-                              const cleanResi = (att.tracking_number ?? "").replace(/[^\d]/g, "");
-                              const inlineTrack = cleanResi ? trackCache[cleanResi] : undefined;
-                              return (
-                                <div
-                                  key={att.customer_id}
-                                  className="rounded-xl border border-slate-200/90 bg-white p-3 text-xs shadow-sm"
+                            {/* Message Body + Clickable Timestamp/Read Receipt */}
+                            <div className="flex flex-wrap items-end justify-between gap-x-2.5 gap-y-0.5">
+                              <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+                                {m.text}
+                              </p>
+                              {isMine ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setInfoMessage(m)}
+                                  className="inline-flex shrink-0 items-center gap-1 self-end rounded px-1 pb-[1px] text-[10px] text-white/85 transition hover:bg-white/15"
+                                  title={
+                                    isRead
+                                      ? `Dibaca oleh ${readers.map((r) => r.name).join(", ")} (klik untuk detail)`
+                                      : "Terkirim — klik untuk detail status baca"
+                                  }
                                 >
-                                  <div className="flex flex-wrap items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <Package className="h-3.5 w-3.5 text-electric-600" />
-                                        <span className="font-bold text-navy-900">
-                                          {att.full_name}
-                                        </span>
-                                        {tag && (
-                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                            {tag}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                                        ID: {baseId} · {att.package_name ?? "—"} ·{" "}
-                                        {att.area_zone ?? "—"}
-                                      </p>
-                                    </div>
-                                    <Badge
-                                      variant={
-                                        att.payment_status === "PAID"
-                                          ? "success"
-                                          : "warning"
-                                      }
-                                    >
-                                      {att.payment_status}
-                                    </Badge>
-                                  </div>
+                                  <span>{formatTime(m.created_at)}</span>
+                                  {isRead ? (
+                                    <CheckCheck className="h-3.5 w-3.5 text-sky-200" />
+                                  ) : (
+                                    <Check className="h-3.5 w-3.5 text-white/75" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span
+                                  className="shrink-0 self-end pb-[1px] text-[10px] text-slate-400"
+                                  title={formatFullDateTime(m.created_at)}
+                                >
+                                  {formatTime(m.created_at)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
-                                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                                    <Link
-                                      href={`/customers/${att.customer_id}`}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-navy-900 hover:bg-slate-50"
-                                    >
-                                      Detail Pelanggan
-                                      <ExternalLink className="h-3 w-3" />
-                                    </Link>
-                                    {cleanResi.length >= 8 && (
-                                      <button
-                                        type="button"
-                                        disabled={inlineTrack?.loading}
-                                        onClick={() => void handleInlineTrack(cleanResi)}
-                                        className="inline-flex items-center gap-1 rounded-lg bg-electric-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-electric-600 disabled:opacity-60"
+                          {/* Embedded SMARTPIT / Tracking Attachment Card inside bubble */}
+                          {m.attachments && m.attachments.length > 0 && (
+                            <div className="space-y-2 border-t border-slate-200/70 bg-white p-2.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
+                              {m.attachments.map((att) => {
+                                const { baseId, tag } = splitCustomerCode(att.customer_code);
+                                const cleanResi = (att.tracking_number ?? "").replace(/[^\d]/g, "");
+                                const inlineTrack = cleanResi ? trackCache[cleanResi] : undefined;
+                                return (
+                                  <div key={att.customer_id} className="space-y-2">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <Package className="h-3.5 w-3.5 shrink-0 text-electric-600 dark:text-blue-400" />
+                                          <span className="truncate font-bold text-navy-900 dark:text-slate-100">
+                                            {att.full_name}
+                                          </span>
+                                          {tag && (
+                                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                              {tag}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                          {baseId} · {att.package_name ?? "—"}
+                                        </p>
+                                      </div>
+                                      <Badge
+                                        variant={
+                                          att.payment_status === "PAID"
+                                            ? "success"
+                                            : "warning"
+                                        }
                                       >
-                                        {inlineTrack?.loading ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <Truck className="h-3 w-3" />
+                                        {att.payment_status}
+                                      </Badge>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Link
+                                        href={`/customers/${att.customer_id}`}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-navy-900 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                      >
+                                        Detail
+                                        <ExternalLink className="h-3 w-3" />
+                                      </Link>
+                                      {cleanResi.length >= 8 && (
+                                        <button
+                                          type="button"
+                                          disabled={inlineTrack?.loading}
+                                          onClick={() => void handleInlineTrack(cleanResi)}
+                                          className="inline-flex items-center gap-1 rounded-lg bg-electric-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-electric-600 disabled:opacity-60"
+                                        >
+                                          {inlineTrack?.loading ? (
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                          ) : (
+                                            <Truck className="h-3 w-3" />
+                                          )}
+                                          Lacak Resi
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {inlineTrack && !inlineTrack.loading && (
+                                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800">
+                                        {inlineTrack.status && (
+                                          <p className="mb-1 font-bold text-navy-900 dark:text-slate-100">
+                                            {inlineTrack.formattedNumber}: {inlineTrack.status}
+                                          </p>
                                         )}
-                                        Lacak Resi {cleanResi}
-                                      </button>
+                                        {inlineTrack.events && inlineTrack.events.length > 0 ? (
+                                          <div className="space-y-1">
+                                            {inlineTrack.events.map((ev, i) => (
+                                              <div
+                                                key={`${ev.status}-${i}`}
+                                                className="flex items-start justify-between gap-2 text-[11px]"
+                                              >
+                                                <span className="text-slate-700 dark:text-slate-200">
+                                                  {ev.status}
+                                                  {ev.branch ? (
+                                                    <span className="ml-1 text-slate-400">
+                                                      · {ev.branch}
+                                                    </span>
+                                                  ) : null}
+                                                </span>
+                                                <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400">
+                                                  {ev.date}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        ) : inlineTrack.error ? (
+                                          <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                            {inlineTrack.error}
+                                          </p>
+                                        ) : null}
+                                      </div>
                                     )}
                                   </div>
-
-                                  {inlineTrack && !inlineTrack.loading && (
-                                    <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                                      {inlineTrack.status && (
-                                        <p className="mb-1.5 font-bold text-navy-900">
-                                          {inlineTrack.formattedNumber}: {inlineTrack.status}
-                                        </p>
-                                      )}
-                                      {inlineTrack.events && inlineTrack.events.length > 0 ? (
-                                        <div className="space-y-1">
-                                          {inlineTrack.events.map((ev, i) => (
-                                            <div
-                                              key={`${ev.status}-${i}`}
-                                              className="flex items-start justify-between gap-2 text-[11px]"
-                                            >
-                                              <span className="text-slate-700">
-                                                {ev.status}
-                                                {ev.branch ? (
-                                                  <span className="ml-1 text-slate-400">
-                                                    · {ev.branch}
-                                                  </span>
-                                                ) : null}
-                                              </span>
-                                              <span className="shrink-0 font-mono text-slate-500">
-                                                {ev.date}
-                                              </span>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      ) : inlineTrack.error ? (
-                                        <p className="text-[11px] text-amber-700">
-                                          {inlineTrack.error}
-                                        </p>
-                                      ) : null}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Hover Action Bar on the RIGHT of other users' bubble */}
+                      {/* Hover Toolbar (right of others' bubble) */}
                       {!isMine && (
-                        <div className="mb-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/95 px-1.5 py-0.5 shadow-sm group-hover:flex">
+                        <div className="mb-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-slate-200/90 bg-white px-1.5 py-0.5 shadow-sm group-hover:flex dark:border-slate-700 dark:bg-slate-800">
                           <button
                             type="button"
                             onClick={() => {
                               setReplyTo(m);
                               inputRef.current?.focus();
                             }}
-                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-electric-600"
+                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-electric-600 dark:text-slate-300 dark:hover:bg-slate-700"
                             title="Balas pesan"
                           >
                             <Reply className="h-3.5 w-3.5" />
@@ -827,7 +927,7 @@ export function ChatRoomClient({
                               await navigator.clipboard.writeText(m.text);
                               toast.success("Pesan disalin.");
                             }}
-                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900"
+                            className="rounded-full p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-navy-900 dark:text-slate-300 dark:hover:bg-slate-700"
                             title="Salin teks"
                           >
                             <Copy className="h-3.5 w-3.5" />
@@ -836,7 +936,7 @@ export function ChatRoomClient({
                             <button
                               type="button"
                               onClick={() => void handleDeleteMessage(m)}
-                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/20"
                               title="Hapus pesan"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -854,14 +954,14 @@ export function ChatRoomClient({
 
           {/* Reply Preview Bar */}
           {replyTo && (
-            <div className="flex items-center justify-between gap-3 border-t border-electric-100 bg-electric-50/80 px-4 py-2 text-xs">
+            <div className="flex items-center justify-between gap-3 border-t border-electric-100 bg-electric-50/80 px-4 py-2 text-xs dark:border-slate-700 dark:bg-slate-800">
               <div className="flex min-w-0 items-center gap-2 border-l-[3px] border-electric-500 pl-2.5">
-                <Reply className="h-3.5 w-3.5 shrink-0 text-electric-600" />
+                <Reply className="h-3.5 w-3.5 shrink-0 text-electric-600 dark:text-blue-400" />
                 <div className="min-w-0">
-                  <p className="font-semibold text-electric-800">
+                  <p className="font-semibold text-electric-800 dark:text-blue-300">
                     Membalas {replyTo.sender_name}
                   </p>
-                  <p className="truncate text-[11px] text-slate-600">
+                  <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
                     {replyTo.text}
                   </p>
                 </div>
@@ -869,7 +969,7 @@ export function ChatRoomClient({
               <button
                 type="button"
                 onClick={() => setReplyTo(null)}
-                className="rounded-full p-1 text-slate-500 hover:bg-electric-100"
+                className="rounded-full p-1 text-slate-500 hover:bg-electric-100 dark:hover:bg-slate-700"
                 title="Batal balas"
               >
                 <X className="h-4 w-4" />
@@ -877,20 +977,20 @@ export function ChatRoomClient({
             </div>
           )}
 
-          {/* Message Composer (multiline, Enter to send, Shift+Enter newline) */}
+          {/* Message Composer */}
           <form
             onSubmit={handleSend}
-            className="flex items-end gap-2 border-t border-slate-200 bg-white p-3"
+            className="flex items-end gap-2 border-t border-slate-200 bg-white p-3 dark:border-slate-700/80 dark:bg-slate-900"
           >
             <textarea
               ref={inputRef}
               rows={1}
-              placeholder={`Tulis pesan atau tempel SMARTPIT / resi ke #${activeRoom?.label ?? "Umum"}...`}
+              placeholder={`Tulis pesan ke #${activeRoom?.label ?? "Umum"}...`}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleComposerKeyDown}
               disabled={sending}
-              className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm leading-relaxed text-slate-800 transition focus:border-electric-500 focus:bg-white focus:outline-none"
+              className="max-h-[120px] min-h-[42px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm leading-relaxed text-slate-800 transition focus:border-electric-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
             />
             <Button
               type="submit"
@@ -909,19 +1009,88 @@ export function ChatRoomClient({
         </div>
       </Card>
 
+      {/* Info Pesan (Read Receipts Detail Modal) */}
+      {infoMessage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setInfoMessage(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:border dark:border-slate-700 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-navy-900 dark:text-slate-100">
+                <CheckCheck className="h-4 w-4 text-electric-500" />
+                Info Pesan
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInfoMessage(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl bg-electric-500 px-3 py-2 text-xs text-white">
+              <p className="line-clamp-3 whitespace-pre-wrap">{infoMessage.text}</p>
+              <p className="mt-1 text-right text-[10px] text-white/80">
+                Dikirim {formatFullDateTime(infoMessage.created_at)}
+              </p>
+            </div>
+
+            <div>
+              <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <CheckCheck className="h-3.5 w-3.5 text-sky-500" />
+                Dibaca oleh ({infoReaders.length})
+              </p>
+              {infoReaders.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                  Belum dibaca oleh anggota tim lain.
+                </p>
+              ) : (
+                <div className="max-h-56 space-y-2 overflow-y-auto">
+                  {infoReaders.map((r) => (
+                    <div
+                      key={r.user_id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/70"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${getAvatarColor(r.name)}`}
+                        >
+                          {getInitials(r.name)}
+                        </div>
+                        <span className="truncate text-xs font-semibold text-navy-900 dark:text-slate-100">
+                          {r.name}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                        {formatFullDateTime(r.last_read_at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Create New Room Modal */}
       {roomModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:border dark:border-slate-700 dark:bg-slate-900">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-base font-bold text-navy-900">
+              <h3 className="flex items-center gap-2 text-base font-bold text-navy-900 dark:text-slate-100">
                 <Hash className="h-4 w-4 text-electric-500" />
                 Buat Room Diskusi Baru
               </h3>
               <button
                 type="button"
                 onClick={() => setRoomModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>

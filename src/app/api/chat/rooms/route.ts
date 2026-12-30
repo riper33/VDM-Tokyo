@@ -2,7 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { DEFAULT_CHAT_ROOMS, type ChatRoomMeta } from "@/lib/chat/types";
+import {
+  DEFAULT_CHAT_ROOMS,
+  type ChatMessage,
+  type ChatReadReceipt,
+  type ChatRoomMeta,
+} from "@/lib/chat/types";
 import type { Json } from "@/types/database";
 
 const ROOMS_SETTING_KEY = "team_chat_rooms";
@@ -36,6 +41,62 @@ async function loadAllRooms(): Promise<{ custom: ChatRoomMeta[]; all: ChatRoomMe
   return { custom, all: [...DEFAULT_CHAT_ROOMS, ...custom] };
 }
 
+async function enrichRoomsWithSummaries(
+  rooms: ChatRoomMeta[],
+  userId: string
+): Promise<{ rooms: ChatRoomMeta[]; totalUnread: number }> {
+  if (rooms.length === 0) return { rooms: [], totalUnread: 0 };
+
+  const admin = createAdminClient();
+  const keys = rooms.flatMap((r) => [
+    `team_chat_room:${r.key}`,
+    `team_chat_reads:${r.key}`,
+  ]);
+
+  const { data: rows } = await admin
+    .from("system_settings")
+    .select("setting_key, value")
+    .in("setting_key", keys);
+
+  const byKey = new Map<string, unknown>();
+  for (const row of rows ?? []) {
+    byKey.set(row.setting_key, row.value);
+  }
+
+  let totalUnread = 0;
+  const enriched = rooms.map((r) => {
+    const rawMsgs = byKey.get(`team_chat_room:${r.key}`);
+    const msgs = Array.isArray(rawMsgs) ? (rawMsgs as ChatMessage[]) : [];
+    const rawReads = byKey.get(`team_chat_reads:${r.key}`);
+    const reads =
+      rawReads && typeof rawReads === "object" && !Array.isArray(rawReads)
+        ? (rawReads as Record<string, ChatReadReceipt>)
+        : {};
+
+    const myLastRead = reads[userId]?.last_read_at ?? "";
+    const unreadCount = msgs.filter(
+      (m) => m.sender_id !== userId && (!myLastRead || m.created_at > myLastRead)
+    ).length;
+
+    totalUnread += unreadCount;
+    const latest = msgs[msgs.length - 1];
+
+    return {
+      ...r,
+      unread_count: unreadCount,
+      last_message_text: latest ? latest.text.slice(0, 80) : null,
+      last_message_sender: latest
+        ? latest.sender_id === userId
+          ? "Anda"
+          : latest.sender_name
+        : null,
+      last_message_at: latest ? latest.created_at : null,
+    };
+  });
+
+  return { rooms: enriched, totalUnread };
+}
+
 export async function GET() {
   const session = await getSessionContext();
   if (!session) {
@@ -46,8 +107,9 @@ export async function GET() {
   }
 
   const { all } = await loadAllRooms();
+  const { rooms, totalUnread } = await enrichRoomsWithSummaries(all, session.userId);
   return NextResponse.json(
-    { rooms: all },
+    { rooms, totalUnread },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
@@ -105,10 +167,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    const { rooms, totalUnread } = await enrichRoomsWithSummaries(
+      [...DEFAULT_CHAT_ROOMS, ...nextCustom],
+      session.userId
+    );
+
     return NextResponse.json({
       ok: true,
       room: newRoom,
-      rooms: [...DEFAULT_CHAT_ROOMS, ...nextCustom],
+      rooms,
+      totalUnread,
     });
   } catch (err) {
     return NextResponse.json(
@@ -156,10 +224,12 @@ export async function DELETE(request: NextRequest) {
       { onConflict: "setting_key" }
     );
 
-    return NextResponse.json({
-      ok: true,
-      rooms: [...DEFAULT_CHAT_ROOMS, ...nextCustom],
-    });
+    const { rooms, totalUnread } = await enrichRoomsWithSummaries(
+      [...DEFAULT_CHAT_ROOMS, ...nextCustom],
+      session.userId
+    );
+
+    return NextResponse.json({ ok: true, rooms, totalUnread });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Gagal menghapus room." },
