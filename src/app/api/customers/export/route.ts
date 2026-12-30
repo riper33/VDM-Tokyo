@@ -8,8 +8,14 @@ export async function GET(request: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!hasPermission(session, "customers.read")) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (
+    !hasPermission(session, "customers.write") &&
+    !hasPermission(session, "reports.read")
+  ) {
+    return NextResponse.json(
+      { error: "Akun Read-Only / Affiliate tidak diizinkan mengekspor data pelanggan." },
+      { status: 403 }
+    );
   }
 
   const sp = request.nextUrl.searchParams;

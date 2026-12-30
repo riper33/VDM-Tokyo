@@ -56,6 +56,9 @@ export async function GET(request: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   const room = request.nextUrl.searchParams.get("room") ?? "general";
   if (!ALLOWED_ROOMS.has(room)) {

@@ -1,14 +1,66 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { getSessionContext, hasPermission } from "@/lib/auth/session";
+import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { writeAuditLog } from "@/lib/audit";
 
-const UpdateUserSchema = z.object({
+const PatchUserSchema = z.object({
+  action: z
+    .enum([
+      "update_profile",
+      "activate",
+      "deactivate",
+      "block",
+      "reset_password",
+      "force_logout",
+      "update_permissions",
+    ])
+    .optional(),
   role_id: z.string().uuid().optional(),
   is_active: z.boolean().optional(),
   full_name: z.string().min(2).max(120).optional(),
+  username: z.string().trim().max(40).or(z.literal("")).optional(),
+  account_type: z.enum(["SYSTEM", "STAFF", "AFFILIATE"]).optional(),
+  blocked_reason: z.string().trim().max(300).optional(),
+  new_password: z.string().min(8, "Password minimal 8 karakter").optional(),
+  overrides: z
+    .array(
+      z.object({
+        permission_id: z.string().uuid(),
+        granted: z.boolean(),
+      })
+    )
+    .optional(),
 });
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await getSessionContext();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (session.roleCode !== "SUPER_ADMIN") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const { id } = await context.params;
+    const admin = createAdminClient();
+    const { data: overrides } = await admin
+      .from("user_permission_overrides" as never)
+      .select("permission_id, granted")
+      .eq("user_id", id);
+
+    return NextResponse.json({ ok: true, overrides: overrides ?? [] });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Gagal memuat permission." },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PATCH(
   request: NextRequest,
@@ -19,13 +71,16 @@ export async function PATCH(
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!hasPermission(session, "users.manage")) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    if (session.roleCode !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Hanya Super Admin yang dapat mengelola akun pengguna." },
+        { status: 403 }
+      );
     }
 
     const { id } = await context.params;
     const body = await request.json();
-    const parsed = UpdateUserSchema.safeParse(body);
+    const parsed = PatchUserSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message ?? "Data tidak valid." },
@@ -34,16 +89,227 @@ export async function PATCH(
     }
 
     const admin = createAdminClient();
+    const { action } = parsed.data;
+
+    const { data: targetProfile } = await admin
+      .from("profiles")
+      .select("id, email, full_name, roles ( code )")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!targetProfile) {
+      return NextResponse.json({ error: "Pengguna tidak ditemukan." }, { status: 404 });
+    }
+    const targetRoleCode = (targetProfile.roles as { code: string } | null)?.code ?? null;
+
+    // 1. Block / Suspend / Activate
+    if (action === "block" || action === "deactivate") {
+      if (id === session.userId) {
+        return NextResponse.json(
+          { error: "Tidak dapat memblokir/menonaktifkan akun Anda sendiri." },
+          { status: 400 }
+        );
+      }
+      if (targetRoleCode === "SUPER_ADMIN") {
+        return NextResponse.json(
+          { error: "Akun SUPER_ADMIN lain dilindungi dari pemblokiran." },
+          { status: 403 }
+        );
+      }
+
+      const nextStatus = action === "block" ? "BLOCKED" : "INACTIVE";
+      const { data: updated, error } = await admin
+        .from("profiles")
+        .update({
+          is_active: false,
+          account_status: nextStatus,
+          blocked_at: action === "block" ? new Date().toISOString() : null,
+          blocked_reason:
+            action === "block" ? parsed.data.blocked_reason ?? "Diblokir oleh Super Admin" : null,
+        } as never)
+        .eq("id", id)
+        .select(
+          "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
+        )
+        .single();
+
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+      // Ban user in Supabase Auth (blocks login & refresh tokens!) + revoke active sessions
+      await admin.auth.admin.updateUserById(id, {
+        ban_duration: action === "block" ? "876000h" : "876000h",
+      });
+      try {
+        await admin.auth.admin.signOut(id, "global");
+      } catch {
+        // Best-effort global signout
+      }
+
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: action === "block" ? "USER_BLOCKED" : "USER_DEACTIVATED",
+        entityType: "profile",
+        entityId: id,
+        newValue: { email: targetProfile.email, status: nextStatus, reason: parsed.data.blocked_reason ?? null },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        profile: updated,
+        message:
+          action === "block"
+            ? `Akses ${targetProfile.email} berhasil diblokir & seluruh sesi dicabut.`
+            : `Akun ${targetProfile.email} dinonaktifkan.`,
+      });
+    }
+
+    if (action === "activate") {
+      const { data: updated, error } = await admin
+        .from("profiles")
+        .update({
+          is_active: true,
+          account_status: "ACTIVE",
+          blocked_at: null,
+          blocked_reason: null,
+        } as never)
+        .eq("id", id)
+        .select(
+          "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
+        )
+        .single();
+
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+      await admin.auth.admin.updateUserById(id, { ban_duration: "none" });
+
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: "USER_ACTIVATED",
+        entityType: "profile",
+        entityId: id,
+        newValue: { email: targetProfile.email, status: "ACTIVE" },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        profile: updated,
+        message: `Akun ${targetProfile.email} berhasil diaktifkan kembali.`,
+      });
+    }
+
+    // 2. Password reset by Super Admin
+    if (action === "reset_password") {
+      if (!parsed.data.new_password || parsed.data.new_password.length < 8) {
+        return NextResponse.json(
+          { error: "Password baru minimal 8 karakter." },
+          { status: 400 }
+        );
+      }
+      const { error: pwErr } = await admin.auth.admin.updateUserById(id, {
+        password: parsed.data.new_password,
+      });
+      if (pwErr) return NextResponse.json({ error: pwErr.message }, { status: 500 });
+
+      try {
+        await admin.auth.admin.signOut(id, "global");
+      } catch {
+        // Best-effort global signout after password reset
+      }
+
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: "USER_PASSWORD_RESET",
+        entityType: "profile",
+        entityId: id,
+        newValue: { email: targetProfile.email, reset_by: session.email },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Password untuk ${targetProfile.email} berhasil diperbarui & semua sesi lama dikeluarkan.`,
+      });
+    }
+
+    // 3. Force logout all devices
+    if (action === "force_logout") {
+      await admin.auth.admin.signOut(id, "global");
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: "USER_FORCE_LOGOUT",
+        entityType: "profile",
+        entityId: id,
+        newValue: { email: targetProfile.email },
+      });
+      return NextResponse.json({
+        ok: true,
+        message: `Seluruh sesi aktif ${targetProfile.email} berhasil dicabut.`,
+      });
+    }
+
+    // 4. Update per-user permission overrides
+    if (action === "update_permissions") {
+      const overrides = parsed.data.overrides ?? [];
+      await admin
+        .from("user_permission_overrides" as never)
+        .delete()
+        .eq("user_id", id);
+
+      if (overrides.length > 0) {
+        const rows = overrides.map((ov) => ({
+          user_id: id,
+          permission_id: ov.permission_id,
+          granted: ov.granted,
+          updated_by: session.userId,
+          updated_at: new Date().toISOString(),
+        }));
+        const { error: ovErr } = await admin
+          .from("user_permission_overrides" as never)
+          .insert(rows as never);
+        if (ovErr) return NextResponse.json({ error: ovErr.message }, { status: 500 });
+      }
+
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: "USER_PERMISSIONS_UPDATED",
+        entityType: "profile",
+        entityId: id,
+        newValue: { email: targetProfile.email, override_count: overrides.length },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Permission khusus untuk ${targetProfile.email} berhasil disimpan.`,
+      });
+    }
+
+    // 5. Default: update role / profile fields
+    const updatePayload: Record<string, unknown> = {};
+    if (parsed.data.role_id) updatePayload.role_id = parsed.data.role_id;
+    if (parsed.data.full_name) updatePayload.full_name = parsed.data.full_name;
+    if (parsed.data.username !== undefined) {
+      updatePayload.username = parsed.data.username.trim().toLowerCase() || null;
+    }
+    if (parsed.data.account_type) updatePayload.account_type = parsed.data.account_type;
+    if (parsed.data.is_active !== undefined) {
+      updatePayload.is_active = parsed.data.is_active;
+      updatePayload.account_status = parsed.data.is_active ? "ACTIVE" : "INACTIVE";
+    }
+
     const { data: updated, error } = await admin
       .from("profiles")
-      .update(parsed.data)
+      .update(updatePayload as never)
       .eq("id", id)
-      .select("id, email, full_name, is_active, role_id, roles ( id, code, name )")
+      .select(
+        "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
+      )
       .single();
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
     await writeAuditLog({
       actorId: session.userId,
@@ -51,7 +317,7 @@ export async function PATCH(
       action: "USER_UPDATED",
       entityType: "profile",
       entityId: id,
-      newValue: parsed.data,
+      newValue: updatePayload,
     });
 
     return NextResponse.json({ ok: true, profile: updated });
@@ -73,7 +339,6 @@ export async function DELETE(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // STRICT RULE: Only SUPER_ADMIN is allowed to permanently delete users
     if (session.roleCode !== "SUPER_ADMIN") {
       return NextResponse.json(
         { error: "Hanya Super Admin yang berhak menghapus akun pengguna." },
@@ -82,8 +347,6 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
-
-    // STRICT RULE: Cannot delete your own account
     if (id === session.userId) {
       return NextResponse.json(
         { error: "Anda tidak dapat menghapus akun Anda sendiri." },
@@ -106,8 +369,6 @@ export async function DELETE(
     }
 
     const targetRole = target.roles as { code: string; name: string } | null;
-
-    // STRICT RULE: Protect other SUPER_ADMIN accounts from accidental deletion
     if (targetRole?.code === "SUPER_ADMIN") {
       return NextResponse.json(
         {
@@ -118,14 +379,10 @@ export async function DELETE(
       );
     }
 
-    // Remove profile row first, then Auth user
     await admin.from("profiles").delete().eq("id", id);
     const { error: authDelErr } = await admin.auth.admin.deleteUser(id);
     if (authDelErr) {
-      return NextResponse.json(
-        { error: authDelErr.message },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: authDelErr.message }, { status: 500 });
     }
 
     await writeAuditLog({

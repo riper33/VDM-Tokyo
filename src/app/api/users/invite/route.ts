@@ -1,14 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { getSessionContext, hasPermission } from "@/lib/auth/session";
+import { getSessionContext } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { writeAuditLog } from "@/lib/audit";
 
 const InviteSchema = z.object({
   email: z.string().email("Format email tidak valid"),
+  username: z
+    .string()
+    .trim()
+    .min(2, "Username minimal 2 karakter")
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/, "Username hanya boleh huruf, angka, titik, _ atau -")
+    .or(z.literal(""))
+    .optional(),
   full_name: z.string().min(2, "Nama minimal 2 karakter").max(120),
   role_id: z.string().uuid("Role wajib dipilih"),
-  mode: z.enum(["invite", "direct"]).default("invite"),
+  account_type: z.enum(["SYSTEM", "STAFF", "AFFILIATE"]).default("STAFF"),
+  mode: z.enum(["invite", "direct"]).default("direct"),
   temp_password: z.string().min(8, "Password minimal 8 karakter").optional(),
 });
 
@@ -18,8 +27,11 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!hasPermission(session, "users.manage")) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    if (session.roleCode !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Hanya Super Admin yang dapat membuat akun pengguna." },
+        { status: 403 }
+      );
     }
 
     const body = await request.json();
@@ -31,8 +43,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { email, full_name, role_id, mode, temp_password } = parsed.data;
+    const { email, username, full_name, role_id, account_type, mode, temp_password } = parsed.data;
     const normalizedEmail = email.trim().toLowerCase();
+    const normalizedUsername = username?.trim().toLowerCase() || null;
     const admin = createAdminClient();
 
     // Validate role exists
@@ -55,7 +68,7 @@ export async function POST(request: NextRequest) {
     if (mode === "direct") {
       if (!temp_password || temp_password.length < 8) {
         return NextResponse.json(
-          { error: "Password sementara minimal 8 karakter." },
+          { error: "Password awal minimal 8 karakter." },
           { status: 400 }
         );
       }
@@ -79,7 +92,7 @@ export async function POST(request: NextRequest) {
         );
       }
       userId = createdData.user.id;
-      responseMessage = `Akun ${normalizedEmail} berhasil dibuat langsung tanpa limit email.`;
+      responseMessage = `Akun ${normalizedEmail} (${roleRow.name}) berhasil dibuat.`;
     } else {
       const redirectTo = `https://vdm-tokyo1.vercel.app/auth/callback?next=/set-password`;
 
@@ -95,7 +108,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             error: isRateLimit
-              ? "Batas pengiriman email bawaan Supabase tercapai (email rate limit exceeded). Gunakan opsi 'Buat Langsung (Password Sementara)' di bawah agar tetap bisa menambah user sekarang."
+              ? "Batas pengiriman email bawaan Supabase tercapai (email rate limit exceeded). Gunakan opsi 'Buat Langsung' agar akun tetap bisa dibuat."
               : inviteError?.message ||
                 "Gagal mengirim email undangan. Pastikan email belum terdaftar.",
             rateLimited: isRateLimit,
@@ -107,20 +120,24 @@ export async function POST(request: NextRequest) {
       responseMessage = `Undangan setup password berhasil dikirim ke ${normalizedEmail}.`;
     }
 
-    // Ensure profile & role are created immediately
     const { data: profile, error: profileError } = await admin
       .from("profiles")
       .upsert(
         {
           id: userId,
-          email: email.trim().toLowerCase(),
+          email: normalizedEmail,
+          username: normalizedUsername,
           full_name: full_name.trim(),
           role_id: roleRow.id,
+          account_type,
+          account_status: "ACTIVE",
           is_active: true,
-        },
+        } as never,
         { onConflict: "id" }
       )
-      .select("id, email, full_name, is_active, role_id, roles ( id, code, name )")
+      .select(
+        "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
+      )
       .single();
 
     if (profileError) {
@@ -133,10 +150,16 @@ export async function POST(request: NextRequest) {
     await writeAuditLog({
       actorId: session.userId,
       actorEmail: session.email,
-      action: "USER_INVITED",
+      action: mode === "direct" ? "USER_CREATED" : "USER_INVITED",
       entityType: "profile",
       entityId: userId,
-      newValue: { email, full_name, role: roleRow.code },
+      newValue: {
+        email: normalizedEmail,
+        username: normalizedUsername,
+        full_name,
+        role: roleRow.code,
+        account_type,
+      },
     });
 
     return NextResponse.json({
@@ -150,7 +173,7 @@ export async function POST(request: NextRequest) {
         error:
           err instanceof Error
             ? err.message
-            : "Terjadi kesalahan saat mengundang pengguna.",
+            : "Terjadi kesalahan saat membuat pengguna.",
       },
       { status: 500 }
     );

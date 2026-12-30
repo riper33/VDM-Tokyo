@@ -21,10 +21,14 @@ export interface NavItem {
     | "MessagesSquare";
   group: "utama" | "sistem" | "lanjutan";
   permission?: string;
+  /** Optional explicit role restriction override (SUPER_ADMIN always allowed). */
+  hiddenForRoles?: string[];
+  /** Custom label overrides per role code. */
+  labelByRole?: Record<string, string>;
 }
 
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
-  // Utama — langsung dipakai dengan 15.056+ data real Google Sheets
+  // Utama
   { label: "Dashboard", href: "/", icon: "LayoutDashboard", group: "utama" },
   {
     label: "Customers",
@@ -39,6 +43,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: "AlertTriangle",
     group: "utama",
     permission: "billing.read",
+    hiddenForRoles: ["STAFF_VIEWER", "AFFILIATE_VIEWER"],
   },
   {
     label: "WhatsApp Center",
@@ -46,18 +51,25 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: "MessageSquare",
     group: "utama",
     permission: "whatsapp.read",
+    hiddenForRoles: ["STAFF_VIEWER", "AFFILIATE_VIEWER"],
   },
   {
     label: "Tracking Paket",
     href: "/tracking",
     icon: "Truck",
     group: "utama",
+    permission: "tracking.read",
+    labelByRole: {
+      AFFILIATE_VIEWER: "Customer Tracking",
+      STAFF_VIEWER: "Tracking",
+    },
   },
   {
     label: "Team Chat",
     href: "/chat",
     icon: "MessagesSquare",
     group: "utama",
+    hiddenForRoles: ["STAFF_VIEWER", "AFFILIATE_VIEWER"],
   },
   {
     label: "Reports & Analytics",
@@ -97,13 +109,16 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     permission: "audit.read",
   },
 
-  // Modul Operasional Lanjutan (opsional bila mulai digunakan)
+  // Modul Operasional Lanjutan
   {
     label: "Billing & Payments",
     href: "/billing",
     icon: "Receipt",
     group: "lanjutan",
     permission: "billing.read",
+    labelByRole: {
+      STAFF_VIEWER: "Billing & Payments (View)",
+    },
   },
   {
     label: "Warehouse",
@@ -139,5 +154,8 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     icon: "LifeBuoy",
     group: "lanjutan",
     permission: "tickets.read",
+    labelByRole: {
+      STAFF_VIEWER: "Support Tickets (View)",
+    },
   },
 ];

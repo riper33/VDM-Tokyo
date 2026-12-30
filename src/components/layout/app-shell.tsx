@@ -75,8 +75,15 @@ export function AppShell({ children, user }: AppShellProps) {
   }, [pathname]);
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => {
-    if (!item.permission) return true;
     if (user.roleCode === "SUPER_ADMIN") return true;
+    if (
+      item.hiddenForRoles &&
+      user.roleCode &&
+      item.hiddenForRoles.includes(user.roleCode)
+    ) {
+      return false;
+    }
+    if (!item.permission) return true;
     if (!user.roleCode) return item.href === "/";
     return user.permissions.includes(item.permission);
   });
@@ -132,7 +139,9 @@ export function AppShell({ children, user }: AppShellProps) {
                 >
                   <span className="flex items-center gap-3 truncate">
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate">
+                      {(user.roleCode && item.labelByRole?.[user.roleCode]) ?? item.label}
+                    </span>
                   </span>
                   {isPending && (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-electric-200" />

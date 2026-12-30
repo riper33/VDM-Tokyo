@@ -55,9 +55,11 @@ export interface TrackingResult {
 export function TrackingClient({
   recentShipments,
   initialTrackingNo,
+  canViewCustomerDetail = true,
 }: {
   recentShipments: RecentShipment[];
   initialTrackingNo: string;
+  canViewCustomerDetail?: boolean;
 }) {
   const [trackingNo, setTrackingNo] = useState(initialTrackingNo);
   const [loading, setLoading] = useState(false);
@@ -243,12 +245,18 @@ export function TrackingClient({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2.5 text-xs shadow-sm"
                     >
                       <div>
-                        <Link
-                          href={`/customers/${c.id}`}
-                          className="font-semibold text-electric-700 hover:underline"
-                        >
-                          {c.full_name}
-                        </Link>
+                        {canViewCustomerDetail ? (
+                          <Link
+                            href={`/customers/${c.id}`}
+                            className="font-semibold text-electric-700 hover:underline"
+                          >
+                            {c.full_name}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-navy-900">
+                            {c.full_name}
+                          </span>
+                        )}
                         <p className="text-slate-500">
                           {c.package_name ?? "—"} · {c.area_zone ?? "—"}
                         </p>

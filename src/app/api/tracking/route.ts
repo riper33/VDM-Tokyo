@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getSessionContext } from "@/lib/auth/session";
+import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -131,6 +131,12 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!hasPermission(session, "tracking.read")) {
+      return NextResponse.json(
+        { error: "Anda tidak memiliki izin melihat tracking pengiriman." },
+        { status: 403 }
+      );
+    }
 
     const body = (await request.json()) as { trackingNumber?: string };
     const cleanNo = (body.trackingNumber ?? "").replace(/[^\d]/g, "");
@@ -142,14 +148,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Cross-check matching customer(s) in Supabase
+    // 1. Cross-check matching customer(s) via safe RPC (works for AFFILIATE_VIEWER without exposing phone/email/billing)
     const supabase = await createClient();
-    const { data: matchedCustomers } = await supabase
-      .from("customers")
-      .select("id, customer_code, full_name, package_name, area_zone, notes")
-      .is("deleted_at", null)
-      .or(`odp_odc_code.ilike.%${cleanNo}%,notes.ilike.%${cleanNo}%`)
-      .limit(5);
+    const { data: matchedCustomers } = await supabase.rpc(
+      "get_tracking_shipments" as never,
+      { p_limit: 5, p_search: cleanNo } as never
+    );
 
     // 2. Primary query: classic single-POST tneko CGI (no timeid/cookie session error!)
     let parsed = {
@@ -197,17 +201,23 @@ export async function POST(request: NextRequest) {
       yamatoEvents: parsed.yamatoEvents,
       officialUrl: YAMATO_ENGLISH_URL,
       fetchWarning,
-      customers: (matchedCustomers ?? []).map((c) => {
-        const shipMatch = c.notes?.match(/Pengiriman:\s*([^|]+)/i);
-        return {
-          id: c.id,
-          customer_code: c.customer_code,
-          full_name: c.full_name,
-          package_name: c.package_name,
-          area_zone: c.area_zone,
-          sheet_status: shipMatch ? shipMatch[1].trim() : null,
-        };
-      }),
+      customers: (
+        (matchedCustomers ?? []) as unknown as {
+          customer_id: string;
+          customer_code: string;
+          full_name: string;
+          package_name: string | null;
+          area_zone: string | null;
+          sheet_status: string | null;
+        }[]
+      ).map((c) => ({
+        id: c.customer_id,
+        customer_code: c.customer_code,
+        full_name: c.full_name,
+        package_name: c.package_name,
+        area_zone: c.area_zone,
+        sheet_status: c.sheet_status ? c.sheet_status.trim() : null,
+      })),
       checkedAt: new Date().toISOString(),
     });
   } catch (err) {

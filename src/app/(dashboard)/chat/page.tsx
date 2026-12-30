@@ -8,6 +8,13 @@ export const dynamic = "force-dynamic";
 export default async function ChatPage() {
   const session = await getSessionContext();
   if (!session) redirect("/login");
+  if (session.roleCode === "STAFF_VIEWER" || session.roleCode === "AFFILIATE_VIEWER") {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+        Akses Team Chat dibatasi untuk peran Anda.
+      </div>
+    );
+  }
 
   const admin = createAdminClient();
   const { data } = await admin

@@ -15,6 +15,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionContext } from "@/lib/auth/session";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
@@ -32,6 +33,61 @@ function pct(part: number, total: number): string {
 }
 
 export default async function DashboardPage() {
+  const session = await getSessionContext();
+
+  // Dedicated Affiliate Dashboard (VIEWER ONLY — no sensitive customer/billing numbers)
+  if (session?.roleCode === "AFFILIATE_VIEWER") {
+    return (
+      <div className="space-y-6">
+        <Card className="overflow-hidden border-navy-800 bg-gradient-to-r from-navy-950 via-navy-900 to-navy-800 text-white shadow-md">
+          <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-xl font-semibold tracking-tight">
+                  Selamat Datang, {session.fullName}
+                </h2>
+                <Badge variant="info">Affiliate Viewer</Badge>
+              </div>
+              <p className="text-xs text-slate-300">
+                Akses terbatas untuk memantau status pengiriman &amp; tracking pelanggan VDM-Tokyo.
+              </p>
+            </div>
+            <Link
+              href="/tracking"
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-electric-500 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-electric-600"
+            >
+              Buka Customer Tracking
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Akses Anda</CardTitle>
+            <CardDescription>
+              Anda login dengan tingkat akses <strong>VIEWER ONLY</strong>.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
+            <Link
+              href="/tracking"
+              className="group flex items-start justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 transition hover:border-electric-300 hover:bg-white hover:shadow-sm"
+            >
+              <div>
+                <p className="text-sm font-semibold text-navy-900">Customer Tracking</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Lacak status pengiriman resi Kuroneko Yamato &amp; perkembangan layanan pelanggan.
+                </p>
+              </div>
+              <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-electric-600" />
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   const supabase = await createClient();
 
   const [

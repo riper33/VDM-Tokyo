@@ -22,24 +22,36 @@ export default async function TechniciansPage() {
 
   const supabase = await createClient();
   const admin = createAdminClient();
-  const [{ data: techs }, { data: orders }, { data: roleSetting }, { data: roles }, { data: profiles }] =
-    await Promise.all([
-      supabase
-        .from("technicians")
-        .select("id, technician_code, full_name, whatsapp_number, work_area, status, work_schedule")
-        .is("deleted_at", null)
-        .order("technician_code"),
-      supabase.from("work_orders").select("technician_id").is("deleted_at", null),
-      admin
-        .from("system_settings")
-        .select("value")
-        .eq("setting_key", "admin_staff_roles")
-        .maybeSingle(),
-      admin.from("roles").select("id, code, name").order("code"),
-      admin
-        .from("profiles")
-        .select("id, email, full_name, role_id, is_active, roles ( id, code, name )"),
-    ]);
+  const [
+    { data: techs },
+    { data: orders },
+    { data: roleSetting },
+    { data: roles },
+    { data: profiles },
+    { data: authUsersRes },
+  ] = await Promise.all([
+    supabase
+      .from("technicians")
+      .select("id, technician_code, full_name, whatsapp_number, work_area, status, work_schedule")
+      .is("deleted_at", null)
+      .order("technician_code"),
+    supabase.from("work_orders").select("technician_id").is("deleted_at", null),
+    admin
+      .from("system_settings")
+      .select("value")
+      .eq("setting_key", "admin_staff_roles")
+      .maybeSingle(),
+    admin.from("roles").select("id, code, name").order("code"),
+    admin
+      .from("profiles")
+      .select("id, email, full_name, role_id, is_active, account_status, last_login_at, roles ( id, code, name )" as never),
+    admin.auth.admin.listUsers({ perPage: 200 }),
+  ]);
+
+  const lastSignInMap = new Map<string, string | null>();
+  for (const au of authUsersRes?.users ?? []) {
+    lastSignInMap.set(au.id, au.last_sign_in_at ?? null);
+  }
 
   const rawMap =
     roleSetting?.value &&
@@ -55,14 +67,36 @@ export default async function TechniciansPage() {
     return entry;
   };
 
-  const profileByEmail = new Map<string, { email: string; role_id: string | null; role_name: string | null; is_active: boolean }>();
-  for (const p of profiles ?? []) {
-    const r = p.roles as { id: string; code: string; name: string } | null;
+  const profileList = (profiles ?? []) as unknown as {
+    id: string;
+    email: string;
+    full_name: string;
+    role_id: string | null;
+    is_active: boolean;
+    account_status?: string;
+    last_login_at?: string | null;
+    roles: { id: string; code: string; name: string } | null;
+  }[];
+
+  const profileByEmail = new Map<
+    string,
+    {
+      email: string;
+      role_id: string | null;
+      role_name: string | null;
+      is_active: boolean;
+      account_status: string;
+      last_login_at: string | null;
+    }
+  >();
+  for (const p of profileList) {
     profileByEmail.set(p.email.toLowerCase(), {
       email: p.email,
       role_id: p.role_id,
-      role_name: r?.name ?? null,
+      role_name: p.roles?.name ?? null,
       is_active: p.is_active,
+      account_status: p.account_status ?? (p.is_active ? "ACTIVE" : "INACTIVE"),
+      last_login_at: lastSignInMap.get(p.id) ?? p.last_login_at ?? null,
     });
   }
 
@@ -80,8 +114,10 @@ export default async function TechniciansPage() {
       ...t,
       email: meta.email ?? null,
       role_id: prof?.role_id ?? meta.role_id ?? null,
-      role_label: prof?.role_name ?? meta.role_label ?? "Admin Remote",
+      role_label: prof?.role_name ?? meta.role_label ?? "Staff (Read Only)",
       has_login_account: Boolean(prof),
+      account_status: prof?.account_status ?? t.status,
+      last_login_at: prof?.last_login_at ?? null,
       work_orders_count: countMap.get(t.id) ?? 0,
     };
   });
@@ -111,15 +147,17 @@ export default async function TechniciansPage() {
         work_schedule: "Operasional Harian",
         email: meta.email ?? null,
         role_id: prof?.role_id ?? meta.role_id ?? null,
-        role_label: prof?.role_name ?? meta.role_label ?? "Admin Remote",
+        role_label: prof?.role_name ?? meta.role_label ?? "Staff (Read Only)",
         has_login_account: Boolean(prof),
+        account_status: prof?.account_status ?? "ACTIVE",
+        last_login_at: prof?.last_login_at ?? null,
         work_orders_count: 0,
       };
     });
 
   return (
     <TechniciansClient
-      technicians={[...defaultStaff, ...dbStaff]}
+      technicians={[...dbStaff, ...defaultStaff]}
       roles={roles ?? []}
       canWrite={
         hasPermission(session, "technicians.write") ||

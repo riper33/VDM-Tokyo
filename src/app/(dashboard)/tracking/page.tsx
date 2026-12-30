@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getSessionContext } from "@/lib/auth/session";
+import { getSessionContext, hasPermission } from "@/lib/auth/session";
 import { TrackingClient } from "@/components/tracking/tracking-client";
 
 export const dynamic = "force-dynamic";
@@ -12,37 +12,48 @@ export default async function TrackingPage({
 }) {
   const session = await getSessionContext();
   if (!session) redirect("/login");
+  if (!hasPermission(session, "tracking.read")) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+        Anda tidak memiliki izin (<code>tracking.read</code>) untuk melihat halaman tracking.
+      </div>
+    );
+  }
 
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const { data } = await supabase
-    .from("customers")
-    .select("id, customer_code, full_name, package_name, odp_odc_code, area_zone, notes")
-    .is("deleted_at", null)
-    .not("odp_odc_code", "is", null)
-    .order("installation_date", { ascending: false, nullsFirst: false })
-    .limit(25);
+  // Safe RPC only returns tracking-related fields (no sensitive phone/email/billing)
+  const { data } = await supabase.rpc(
+    "get_tracking_shipments" as never,
+    { p_limit: 25, p_search: null } as never
+  );
 
-  const recentShipments = (data ?? [])
-    .filter((c) => c.odp_odc_code && /\d{8,}/.test(c.odp_odc_code))
-    .map((c) => {
-      const shipMatch = c.notes?.match(/Pengiriman:\s*([^|]+)/i);
-      return {
-        id: c.id,
-        full_name: c.full_name,
-        customer_code: c.customer_code,
-        package_name: c.package_name,
-        tracking_number: c.odp_odc_code!.trim(),
-        sheet_status: shipMatch ? shipMatch[1].trim() : null,
-        area_zone: c.area_zone,
-      };
-    });
+  const recentShipments = (
+    (data ?? []) as unknown as {
+      customer_id: string;
+      customer_code: string;
+      full_name: string;
+      package_name: string | null;
+      area_zone: string | null;
+      tracking_number: string;
+      sheet_status: string | null;
+    }[]
+  ).map((c) => ({
+    id: c.customer_id,
+    full_name: c.full_name,
+    customer_code: c.customer_code,
+    package_name: c.package_name,
+    tracking_number: c.tracking_number.trim(),
+    sheet_status: c.sheet_status ? c.sheet_status.trim() : null,
+    area_zone: c.area_zone,
+  }));
 
   return (
     <TrackingClient
       recentShipments={recentShipments}
       initialTrackingNo={(sp.no ?? "").replace(/[^\d]/g, "")}
+      canViewCustomerDetail={hasPermission(session, "customers.read")}
     />
   );
 }

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDateTimeID } from "@/lib/utils";
 
 interface RoleOption {
   id: string;
@@ -27,6 +28,8 @@ interface TechRow {
   role_id?: string | null;
   role_label?: string;
   has_login_account?: boolean;
+  account_status?: string;
+  last_login_at?: string | null;
   work_orders_count: number;
 }
 
@@ -159,6 +162,7 @@ export function TechniciansClient({
                   <th className="py-2.5 pr-4 font-medium">Role Sistem</th>
                   <th className="py-2.5 pr-4 font-medium">Wilayah / Jadwal</th>
                   <th className="py-2.5 pr-4 font-medium">Status</th>
+                  <th className="py-2.5 pr-4 font-medium">Last Login</th>
                   {canWrite && (
                     <th className="py-2.5 text-right font-medium">Aksi</th>
                   )}
@@ -206,15 +210,20 @@ export function TechniciansClient({
                     <td className="py-3 pr-4">
                       <Badge
                         variant={
-                          t.status === "ACTIVE"
-                            ? "success"
-                            : t.status === "ON_LEAVE"
-                              ? "warning"
-                              : "default"
+                          t.account_status === "BLOCKED"
+                            ? "danger"
+                            : t.status === "ACTIVE"
+                              ? "success"
+                              : t.status === "ON_LEAVE"
+                                ? "warning"
+                                : "default"
                         }
                       >
-                        {t.status}
+                        {t.account_status === "BLOCKED" ? "DIBLOKIR" : t.status}
                       </Badge>
+                    </td>
+                    <td className="py-3 pr-4 text-slate-500">
+                      {formatDateTimeID(t.last_login_at)}
                     </td>
                     {canWrite && (
                       <td className="py-3 text-right">

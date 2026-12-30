@@ -144,11 +144,10 @@ export function splitCustomerCode(code: string | null | undefined): {
 }
 
 export const ADMIN_STAFF_OPTIONS = [
-  "Ian san",
-  "Darius san",
-  "Rini san",
-  "Iky san",
-  "Steven san",
+  "Ian VDM",
+  "Darius VDM",
+  "Rini VDM",
+  "Steven VDM",
 ] as const;
 
 export function extractAdminStaff(notes: string | null | undefined): string | null {
