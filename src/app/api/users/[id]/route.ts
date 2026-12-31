@@ -12,6 +12,7 @@ const PatchUserSchema = z.object({
       "deactivate",
       "block",
       "reset_password",
+      "change_email",
       "force_logout",
       "update_permissions",
     ])
@@ -20,6 +21,7 @@ const PatchUserSchema = z.object({
   is_active: z.boolean().optional(),
   full_name: z.string().min(2).max(120).optional(),
   username: z.string().trim().max(40).or(z.literal("")).optional(),
+  email: z.string().trim().email("Format email baru tidak valid").optional(),
   account_type: z.enum(["SYSTEM", "STAFF", "AFFILIATE"]).optional(),
   blocked_reason: z.string().trim().max(300).optional(),
   new_password: z.string().min(8, "Password minimal 8 karakter").optional(),
@@ -246,6 +248,71 @@ export async function PATCH(
       return NextResponse.json({
         ok: true,
         message: `Password untuk ${targetProfile.email} berhasil diperbarui & semua sesi lama dikeluarkan.`,
+      });
+    }
+
+    // 2b. Change email by Super Admin (syncs Supabase Auth & public.profiles)
+    if (action === "change_email") {
+      const nextEmail = parsed.data.email?.trim().toLowerCase();
+      if (!nextEmail) {
+        return NextResponse.json(
+          { error: "Email baru wajib diisi." },
+          { status: 400 }
+        );
+      }
+      if (nextEmail === targetProfile.email.toLowerCase()) {
+        return NextResponse.json(
+          { error: "Email baru sama dengan email saat ini." },
+          { status: 400 }
+        );
+      }
+
+      const { error: authEmailErr } = await admin.auth.admin.updateUserById(id, {
+        email: nextEmail,
+        email_confirm: true,
+      });
+      if (authEmailErr) {
+        return NextResponse.json({ error: authEmailErr.message }, { status: 400 });
+      }
+
+      const { data: updatedProfile, error: profErr } = await admin
+        .from("profiles")
+        .update({ email: nextEmail } as never)
+        .eq("id", id)
+        .select(
+          "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
+        )
+        .single();
+
+      if (profErr) {
+        // Best-effort rollback in Auth if profile update fails
+        await admin.auth.admin.updateUserById(id, {
+          email: targetProfile.email,
+          email_confirm: true,
+        });
+        return NextResponse.json({ error: profErr.message }, { status: 500 });
+      }
+
+      try {
+        await admin.auth.admin.signOut(id, "global");
+      } catch {
+        // Best-effort global signout after email change
+      }
+
+      await writeAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        action: "USER_EMAIL_CHANGED",
+        entityType: "profile",
+        entityId: id,
+        oldValue: { email: targetProfile.email },
+        newValue: { email: nextEmail, changed_by: session.email },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        profile: updatedProfile,
+        message: `Email login berhasil diubah menjadi ${nextEmail}. Silakan login ulang dengan email baru.`,
       });
     }
 

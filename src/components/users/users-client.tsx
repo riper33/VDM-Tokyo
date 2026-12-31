@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   History,
+  Mail,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,48 @@ export function UsersClient({
   const [newPassword, setNewPassword] = useState("");
   const [showResetPw, setShowResetPw] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
+
+  // Edit Email Modal (Super Admin)
+  const [emailUser, setEmailUser] = useState<ProfileItem | null>(null);
+  const [newEmail, setNewEmail] = useState("");
+  const [savingEmail, setSavingEmail] = useState(false);
+
+  async function handleChangeEmail(e: FormEvent) {
+    e.preventDefault();
+    if (!emailUser) return;
+    setSavingEmail(true);
+    try {
+      const res = await fetch(`/api/users/${emailUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "change_email",
+          email: newEmail.trim().toLowerCase(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Gagal mengubah email.");
+        return;
+      }
+      if (json.profile) {
+        setProfiles((prev) =>
+          prev.map((row) => (row.id === emailUser.id ? json.profile : row))
+        );
+      }
+      toast.success(json.message || "Email berhasil diperbarui.");
+      const changedSelf = emailUser.id === currentUserId;
+      setEmailUser(null);
+      setNewEmail("");
+      if (changedSelf) {
+        window.location.href = "/login";
+      }
+    } catch {
+      toast.error("Koneksi gagal saat mengubah email.");
+    } finally {
+      setSavingEmail(false);
+    }
+  }
 
   // Password History Modal (Super Admin)
   const [historyUser, setHistoryUser] = useState<ProfileItem | null>(null);
@@ -447,9 +490,9 @@ export function UsersClient({
                       {formatDateTimeID(p.last_login_at)}
                     </td>
                     <td className="py-3 text-right">
-                      {!isSelf && isSuperAdmin && (
+                      {isSuperAdmin && (
                         <div className="inline-flex flex-wrap items-center justify-end gap-1">
-                          {!isTargetSuper && (
+                          {!isSelf && !isTargetSuper && (
                             <Button
                               type="button"
                               variant="outline"
@@ -465,11 +508,23 @@ export function UsersClient({
                             variant="outline"
                             size="sm"
                             onClick={() => {
+                              setEmailUser(p);
+                              setNewEmail(p.email);
+                            }}
+                            title="Ubah Email Login"
+                          >
+                            <Mail className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
                               setPwUser(p);
                               setNewPassword("");
                               setShowResetPw(false);
                             }}
-                            title="Reset Password"
+                            title="Reset / Ganti Password"
                           >
                             <KeyRound className="h-3.5 w-3.5" />
                           </Button>
@@ -482,17 +537,19 @@ export function UsersClient({
                           >
                             <History className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={updatingId === p.id}
-                            onClick={() => handleAccountAction(p, "force_logout")}
-                            title="Paksa Logout Semua Perangkat"
-                          >
-                            <LogOut className="h-3.5 w-3.5" />
-                          </Button>
-                          {!isTargetSuper && (
+                          {!isSelf && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={updatingId === p.id}
+                              onClick={() => handleAccountAction(p, "force_logout")}
+                              title="Paksa Logout Semua Perangkat"
+                            >
+                              <LogOut className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {!isSelf && !isTargetSuper && (
                             <>
                               {isInactive || isBlocked ? (
                                 <Button
@@ -646,6 +703,66 @@ export function UsersClient({
                 <Button type="submit" variant="electric" disabled={saving}>
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                   Buat Akun
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Email Modal (Super Admin) */}
+      {emailUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setEmailUser(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-base font-bold text-navy-900">
+                <Mail className="h-4 w-4 text-electric-500" />
+                Ubah Email Login
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEmailUser(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mb-4 text-xs text-slate-500">
+              Ubah email untuk <strong>{emailUser.full_name}</strong>. Perubahan langsung disinkronkan ke Supabase Auth &amp; semua sesi lama dikeluarkan.
+              {emailUser.id === currentUserId && (
+                <span className="mt-1 block font-medium text-amber-700">
+                  Karena ini akun Anda sendiri, Anda akan diarahkan login ulang setelah menyimpan.
+                </span>
+              )}
+            </p>
+            <form onSubmit={handleChangeEmail} className="space-y-3">
+              <div className="space-y-1">
+                <Label>Email Baru *</Label>
+                <Input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="emailbaru@domain.com"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEmailUser(null)}
+                >
+                  Batal
+                </Button>
+                <Button type="submit" variant="electric" disabled={savingEmail}>
+                  {savingEmail && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Simpan Email
                 </Button>
               </div>
             </form>
