@@ -15,7 +15,7 @@ import {
   Eye,
   EyeOff,
   History,
-  Mail,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -91,8 +91,10 @@ export function UsersClient({
   const [showResetPw, setShowResetPw] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
 
-  // Edit Email Modal (Super Admin)
+  // Edit Profile (Name, Username, Email) Modal (Super Admin)
   const [emailUser, setEmailUser] = useState<ProfileItem | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editUsername, setEditUsername] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
 
@@ -106,12 +108,14 @@ export function UsersClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "change_email",
+          full_name: editFullName.trim(),
+          username: editUsername.trim(),
           email: newEmail.trim().toLowerCase(),
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        toast.error(json.error || "Gagal mengubah email.");
+        toast.error(json.error || "Gagal memperbarui profil.");
         return;
       }
       if (json.profile) {
@@ -119,15 +123,18 @@ export function UsersClient({
           prev.map((row) => (row.id === emailUser.id ? json.profile : row))
         );
       }
-      toast.success(json.message || "Email berhasil diperbarui.");
+      toast.success(json.message || "Profil berhasil diperbarui.");
       const changedSelf = emailUser.id === currentUserId;
+      const emailWasChanged = Boolean(json.emailChanged);
       setEmailUser(null);
+      setEditFullName("");
+      setEditUsername("");
       setNewEmail("");
-      if (changedSelf) {
+      if (changedSelf && emailWasChanged) {
         window.location.href = "/login";
       }
     } catch {
-      toast.error("Koneksi gagal saat mengubah email.");
+      toast.error("Koneksi gagal saat memperbarui profil.");
     } finally {
       setSavingEmail(false);
     }
@@ -509,11 +516,13 @@ export function UsersClient({
                             size="sm"
                             onClick={() => {
                               setEmailUser(p);
+                              setEditFullName(p.full_name);
+                              setEditUsername(p.username ?? "");
                               setNewEmail(p.email);
                             }}
-                            title="Ubah Email Login"
+                            title="Edit Nama, Username & Email"
                           >
-                            <Mail className="h-3.5 w-3.5" />
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
                           <Button
                             type="button"
@@ -710,7 +719,7 @@ export function UsersClient({
         </div>
       )}
 
-      {/* Edit Email Modal (Super Admin) */}
+      {/* Edit Profile & Email Modal (Super Admin) */}
       {emailUser && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
@@ -722,8 +731,8 @@ export function UsersClient({
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-base font-bold text-navy-900">
-                <Mail className="h-4 w-4 text-electric-500" />
-                Ubah Email Login
+                <Pencil className="h-4 w-4 text-electric-500" />
+                Edit Nama, Username &amp; Email
               </h3>
               <button
                 type="button"
@@ -734,16 +743,37 @@ export function UsersClient({
               </button>
             </div>
             <p className="mb-4 text-xs text-slate-500">
-              Ubah email untuk <strong>{emailUser.full_name}</strong>. Perubahan langsung disinkronkan ke Supabase Auth &amp; semua sesi lama dikeluarkan.
+              Ubah nama, username, atau email login untuk{" "}
+              <strong>{emailUser.full_name}</strong>.
               {emailUser.id === currentUserId && (
                 <span className="mt-1 block font-medium text-amber-700">
-                  Karena ini akun Anda sendiri, Anda akan diarahkan login ulang setelah menyimpan.
+                  Jika email Anda sendiri diubah, Anda akan diarahkan login ulang dengan email baru.
                 </span>
               )}
             </p>
             <form onSubmit={handleChangeEmail} className="space-y-3">
               <div className="space-y-1">
-                <Label>Email Baru *</Label>
+                <Label>Nama Lengkap *</Label>
+                <Input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  placeholder="Nama lengkap"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Username</Label>
+                <Input
+                  type="text"
+                  value={editUsername}
+                  onChange={(e) => setEditUsername(e.target.value)}
+                  placeholder="username"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Email Login *</Label>
                 <Input
                   type="email"
                   required
@@ -762,7 +792,7 @@ export function UsersClient({
                 </Button>
                 <Button type="submit" variant="electric" disabled={savingEmail}>
                   {savingEmail && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Simpan Email
+                  Simpan Perubahan
                 </Button>
               </div>
             </form>

@@ -109,11 +109,19 @@ export async function PATCH(
     const admin = createAdminClient();
     const { action } = parsed.data;
 
-    const { data: targetProfile } = await admin
+    const { data: rawTargetProfile } = await admin
       .from("profiles")
-      .select("id, email, full_name, roles ( code )")
+      .select("id, email, username, full_name, roles ( code )" as never)
       .eq("id", id)
       .maybeSingle();
+
+    const targetProfile = rawTargetProfile as unknown as {
+      id: string;
+      email: string;
+      username?: string | null;
+      full_name: string;
+      roles: { code: string } | null;
+    } | null;
 
     if (!targetProfile) {
       return NextResponse.json({ error: "Pengguna tidak ditemukan." }, { status: 404 });
@@ -251,33 +259,53 @@ export async function PATCH(
       });
     }
 
-    // 2b. Change email by Super Admin (syncs Supabase Auth & public.profiles)
+    // 2b. Edit profile (full_name, username) and/or email by Super Admin (syncs Supabase Auth & public.profiles)
     if (action === "change_email") {
-      const nextEmail = parsed.data.email?.trim().toLowerCase();
-      if (!nextEmail) {
+      const nextEmail = parsed.data.email?.trim().toLowerCase() ?? targetProfile.email.toLowerCase();
+      const nextFullName = parsed.data.full_name?.trim() ?? targetProfile.full_name;
+      const nextUsername =
+        parsed.data.username !== undefined
+          ? parsed.data.username.trim().toLowerCase() || null
+          : ((targetProfile as { username?: string | null }).username ?? null);
+
+      const emailChanged = nextEmail !== targetProfile.email.toLowerCase();
+      const nameChanged = nextFullName !== targetProfile.full_name;
+      const usernameChanged =
+        nextUsername !== ((targetProfile as { username?: string | null }).username ?? null);
+
+      if (!emailChanged && !nameChanged && !usernameChanged) {
         return NextResponse.json(
-          { error: "Email baru wajib diisi." },
-          { status: 400 }
-        );
-      }
-      if (nextEmail === targetProfile.email.toLowerCase()) {
-        return NextResponse.json(
-          { error: "Email baru sama dengan email saat ini." },
+          { error: "Tidak ada perubahan nama, username, atau email." },
           { status: 400 }
         );
       }
 
-      const { error: authEmailErr } = await admin.auth.admin.updateUserById(id, {
-        email: nextEmail,
-        email_confirm: true,
-      });
-      if (authEmailErr) {
-        return NextResponse.json({ error: authEmailErr.message }, { status: 400 });
+      if (emailChanged || nameChanged) {
+        const authUpdate: {
+          email?: string;
+          email_confirm?: boolean;
+          user_metadata?: Record<string, unknown>;
+        } = {};
+        if (emailChanged) {
+          authUpdate.email = nextEmail;
+          authUpdate.email_confirm = true;
+        }
+        if (nameChanged) {
+          authUpdate.user_metadata = { full_name: nextFullName };
+        }
+        const { error: authErr } = await admin.auth.admin.updateUserById(id, authUpdate);
+        if (authErr) {
+          return NextResponse.json({ error: authErr.message }, { status: 400 });
+        }
       }
 
       const { data: updatedProfile, error: profErr } = await admin
         .from("profiles")
-        .update({ email: nextEmail } as never)
+        .update({
+          email: nextEmail,
+          full_name: nextFullName,
+          username: nextUsername,
+        } as never)
         .eq("id", id)
         .select(
           "id, email, username, full_name, is_active, account_type, account_status, last_login_at, role_id, roles ( id, code, name )" as never
@@ -285,34 +313,50 @@ export async function PATCH(
         .single();
 
       if (profErr) {
-        // Best-effort rollback in Auth if profile update fails
-        await admin.auth.admin.updateUserById(id, {
-          email: targetProfile.email,
-          email_confirm: true,
-        });
+        if (emailChanged || nameChanged) {
+          await admin.auth.admin.updateUserById(id, {
+            email: targetProfile.email,
+            email_confirm: true,
+            user_metadata: { full_name: targetProfile.full_name },
+          });
+        }
         return NextResponse.json({ error: profErr.message }, { status: 500 });
       }
 
-      try {
-        await admin.auth.admin.signOut(id, "global");
-      } catch {
-        // Best-effort global signout after email change
+      if (emailChanged) {
+        try {
+          await admin.auth.admin.signOut(id, "global");
+        } catch {
+          // Best-effort global signout after email change
+        }
       }
 
       await writeAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
-        action: "USER_EMAIL_CHANGED",
+        action: emailChanged ? "USER_EMAIL_CHANGED" : "USER_PROFILE_UPDATED",
         entityType: "profile",
         entityId: id,
-        oldValue: { email: targetProfile.email },
-        newValue: { email: nextEmail, changed_by: session.email },
+        oldValue: {
+          full_name: targetProfile.full_name,
+          username: (targetProfile as { username?: string | null }).username ?? null,
+          email: targetProfile.email,
+        },
+        newValue: {
+          full_name: nextFullName,
+          username: nextUsername,
+          email: nextEmail,
+          changed_by: session.email,
+        },
       });
 
       return NextResponse.json({
         ok: true,
+        emailChanged,
         profile: updatedProfile,
-        message: `Email login berhasil diubah menjadi ${nextEmail}. Silakan login ulang dengan email baru.`,
+        message: emailChanged
+          ? `Profil & email login berhasil diperbarui menjadi ${nextEmail}. Silakan login ulang dengan email baru.`
+          : "Nama / username berhasil diperbarui.",
       });
     }
 
