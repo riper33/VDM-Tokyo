@@ -77,6 +77,7 @@ export async function runCustomerSync(options: {
     >();
     const existingByLower = new Map<string, string>();
     const existingBySerial = new Map<string, string>();
+    const existingByNameWa = new Map<string, string>();
     const existingByTabRow = new Map<string, string>();
     const existingByTabNameWa = new Map<string, string>();
     let offset = 0;
@@ -107,11 +108,19 @@ export async function runCustomerSync(options: {
         }
         const cleanName = (c.full_name ?? "").trim().toLowerCase();
         const cleanWa = (c.whatsapp_number ?? "").replace(/[^\d]/g, "");
-        if (c.area_zone && cleanName.length >= 3 && cleanWa.length >= 7) {
-          existingByTabNameWa.set(
-            `${c.area_zone.trim().toLowerCase()}|${cleanName}|${cleanWa}`,
-            c.customer_code
-          );
+        if (cleanName.length >= 3 && cleanWa.length >= 7) {
+          const prev = existingByNameWa.get(`${cleanName}|${cleanWa}`);
+          const curDigits = c.customer_code.replace(/[^\d]/g, "").length;
+          const prevDigits = prev ? prev.replace(/[^\d]/g, "").length : -1;
+          if (!prev || curDigits > prevDigits) {
+            existingByNameWa.set(`${cleanName}|${cleanWa}`, c.customer_code);
+          }
+          if (c.area_zone) {
+            existingByTabNameWa.set(
+              `${c.area_zone.trim().toLowerCase()}|${cleanName}|${cleanWa}`,
+              c.customer_code
+            );
+          }
         }
       }
       if (chunk.length < FETCH_CHUNK) break;
@@ -262,15 +271,20 @@ export async function runCustomerSync(options: {
           : "";
         const cleanName = mapped.data.full_name.trim().toLowerCase();
         const cleanWa = mapped.data.whatsapp_number.replace(/[^\d]/g, "");
+        const nameWaKey =
+          cleanName.length >= 3 && cleanWa.length >= 7
+            ? `${cleanName}|${cleanWa}`
+            : "";
         const tabNameWaKey =
-          mapped.data.area_zone && cleanName.length >= 3 && cleanWa.length >= 7
-            ? `${mapped.data.area_zone.trim().toLowerCase()}|${cleanName}|${cleanWa}`
+          mapped.data.area_zone && nameWaKey
+            ? `${mapped.data.area_zone.trim().toLowerCase()}|${nameWaKey}`
             : "";
         const matchedCode =
           (existingMap.has(mapped.data.customer_code) ? mapped.data.customer_code : null) ??
           existingByLower.get(lowerCode) ??
           (serialKey.length >= 8 ? existingBySerial.get(serialKey) : null) ??
           (tabNameWaKey ? existingByTabNameWa.get(tabNameWaKey) : null) ??
+          (nameWaKey ? existingByNameWa.get(nameWaKey) : null) ??
           (tabRowKey ? existingByTabRow.get(tabRowKey) : null) ??
           null;
         const effectiveCode = matchedCode ?? mapped.data.customer_code;

@@ -10,16 +10,19 @@ interface CustRow {
   whatsapp_number: string;
   area_zone: string | null;
   device_serial_number: string | null;
+  odp_odc_code: string | null;
   updated_at: string;
 }
 
 function scoreCustomer(c: CustRow): number {
   let score = 0;
   const digits = c.customer_code.replace(/[^\d]/g, "");
-  // Prefer official 12-13 digit SMARTPIT codes over temporary short IDs / "Bulan-Tahun-No" fallbacks
-  if (digits.length >= 12) score += 100;
+  // Strongly prefer official 12-13 digit SMARTPIT codes over temporary short IDs / "Bulan-Tahun-No" fallbacks
+  if (digits.length >= 12) score += 200;
   else if (/^[A-Za-z]+-\d{4}-\d+$/.test(c.customer_code)) score -= 50;
   else score += digits.length;
+  // Prefer rows whose area_zone is a month-year tab (directly synced from sheet)
+  if (c.area_zone && /\d{4}/.test(c.area_zone)) score += 20;
   if (c.device_serial_number) score += 10;
   return score;
 }
@@ -44,7 +47,7 @@ export async function POST() {
     const { data, error } = await admin
       .from("customers")
       .select(
-        "id, customer_code, full_name, whatsapp_number, area_zone, device_serial_number, updated_at"
+        "id, customer_code, full_name, whatsapp_number, area_zone, device_serial_number, odp_odc_code, updated_at"
       )
       .is("deleted_at", null)
       .range(offset, offset + CHUNK - 1);
@@ -55,20 +58,20 @@ export async function POST() {
     offset += CHUNK;
   }
 
+  // Group by normalized name + WhatsApp REGARDLESS of area_zone (so edited wilayah like "kanagawa" still dedupes)
   const groups = new Map<string, CustRow[]>();
   for (const c of all) {
     const cleanName = (c.full_name ?? "").trim().toLowerCase();
     const cleanWa = (c.whatsapp_number ?? "").replace(/[^\d]/g, "");
-    const cleanArea = (c.area_zone ?? "").trim().toLowerCase();
-    if (!cleanArea || cleanName.length < 3 || cleanWa.length < 7) continue;
+    if (cleanName.length < 3 || cleanWa.length < 7) continue;
 
-    const key = `${cleanArea}|${cleanName}|${cleanWa}`;
+    const key = `${cleanName}|${cleanWa}`;
     const list = groups.get(key) ?? [];
     list.push(c);
     groups.set(key, list);
   }
 
-  const idsToArchive: string[] = [];
+  const idsToArchive = new Set<string>();
   const mergedExamples: { kept: string; archived: string; name: string }[] = [];
 
   for (const list of groups.values()) {
@@ -79,36 +82,51 @@ export async function POST() {
       return b.updated_at.localeCompare(a.updated_at);
     });
     const keeper = list[0];
+    const keeperDigits = keeper.customer_code.replace(/[^\d]/g, "").length;
     for (let i = 1; i < list.length; i++) {
-      idsToArchive.push(list[i].id);
-      if (mergedExamples.length < 20) {
-        mergedExamples.push({
-          kept: keeper.customer_code,
-          archived: list[i].customer_code,
-          name: keeper.full_name,
-        });
+      const dup = list[i];
+      const dupDigits = dup.customer_code.replace(/[^\d]/g, "").length;
+      // Archive if same area_zone OR same tracking/resi OR dup is a short/fallback ID replaced by official 12+ digit SMARTPIT
+      const sameArea =
+        (keeper.area_zone ?? "").trim().toLowerCase() ===
+        (dup.area_zone ?? "").trim().toLowerCase();
+      const sameTracking =
+        Boolean(keeper.odp_odc_code) &&
+        keeper.odp_odc_code === dup.odp_odc_code;
+      const replacedBySmartpit = keeperDigits >= 12 && dupDigits < 12;
+
+      if (sameArea || sameTracking || replacedBySmartpit) {
+        idsToArchive.add(dup.id);
+        if (mergedExamples.length < 30) {
+          mergedExamples.push({
+            kept: keeper.customer_code,
+            archived: dup.customer_code,
+            name: keeper.full_name,
+          });
+        }
       }
     }
   }
 
+  const idList = Array.from(idsToArchive);
   const nowIso = new Date().toISOString();
   const DEL_CHUNK = 200;
-  for (let i = 0; i < idsToArchive.length; i += DEL_CHUNK) {
-    const batch = idsToArchive.slice(i, i + DEL_CHUNK);
+  for (let i = 0; i < idList.length; i += DEL_CHUNK) {
+    const batch = idList.slice(i, i + DEL_CHUNK);
     await admin
       .from("customers")
       .update({ deleted_at: nowIso })
       .in("id", batch);
   }
 
-  if (idsToArchive.length > 0) {
+  if (idList.length > 0) {
     await writeAuditLog({
       actorId: session.userId,
       actorEmail: session.email,
       action: "CUSTOMERS_DEDUPLICATED",
       entityType: "customers",
       newValue: {
-        archivedCount: idsToArchive.length,
+        archivedCount: idList.length,
         examples: mergedExamples,
       },
     });
@@ -117,7 +135,7 @@ export async function POST() {
   return NextResponse.json({
     ok: true,
     scanned: all.length,
-    archivedCount: idsToArchive.length,
+    archivedCount: idList.length,
     examples: mergedExamples,
   });
 }

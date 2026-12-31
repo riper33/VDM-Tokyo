@@ -32,6 +32,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ExchangeRateBadge } from "@/components/layout/exchange-rate-badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { IdleSessionGuard } from "@/components/auth/idle-session-guard";
+import { AutoSyncWatcher } from "@/components/sync/auto-sync-watcher";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -209,6 +210,13 @@ export function AppShell({ children, user }: AppShellProps) {
   return (
     <div className="flex min-h-screen bg-[#F3F5F9]">
       <IdleSessionGuard timeoutMinutes={15} />
+      <AutoSyncWatcher
+        enabled={
+          user.roleCode === "SUPER_ADMIN" ||
+          user.roleCode === "ADMIN" ||
+          user.roleCode === "STAFF_VIEWER"
+        }
+      />
       {/* Desktop Sidebar — sticky viewport height so scrolling content never stretches sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col bg-navy-900 text-white lg:sticky lg:top-0 lg:flex lg:h-screen">
         <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4">
