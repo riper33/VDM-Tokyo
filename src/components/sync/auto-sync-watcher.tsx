@@ -21,8 +21,13 @@ export function AutoSyncWatcher({ enabled }: { enabled: boolean }) {
         if (!res.ok) return;
         const json = await res.json();
         if (!json.skipped && json.changed) {
+          const parts = [
+            json.inserted > 0 ? `+${json.inserted} baru` : null,
+            json.updated > 0 ? `${json.updated} diperbarui` : null,
+            json.deduped > 0 ? `${json.deduped} duplikat dibersihkan` : null,
+          ].filter(Boolean);
           toast.info(
-            `Perubahan Google Sheets terdeteksi: +${json.inserted} baru, ${json.updated} diperbarui.`
+            `Perubahan Google Sheets terdeteksi: ${parts.join(", ")}.`
           );
           router.refresh();
         }

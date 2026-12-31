@@ -12,6 +12,9 @@ import {
   ShieldCheck,
   LogOut,
   CheckCircle2,
+  Eye,
+  EyeOff,
+  History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -78,12 +81,47 @@ export function UsersClient({
       ""
   );
   const [tempPassword, setTempPassword] = useState("");
+  const [showCreatePw, setShowCreatePw] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Reset Password Modal
   const [pwUser, setPwUser] = useState<ProfileItem | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [showResetPw, setShowResetPw] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
+
+  // Password History Modal (Super Admin)
+  const [historyUser, setHistoryUser] = useState<ProfileItem | null>(null);
+  const [historyRows, setHistoryRows] = useState<
+    {
+      id: string;
+      action: string;
+      actor_email: string | null;
+      created_at: string;
+    }[]
+  >([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  async function openPasswordHistory(user: ProfileItem) {
+    setHistoryUser(user);
+    setHistoryRows([]);
+    setLoadingHistory(true);
+    try {
+      const res = await fetch(`/api/users/${user.id}/password-history`, {
+        cache: "no-store",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || "Gagal memuat riwayat password.");
+        return;
+      }
+      setHistoryRows(json.history ?? []);
+    } catch {
+      toast.error("Koneksi gagal saat memuat riwayat password.");
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
 
   // Permission Override Modal (simple ON/OFF toggle switches per user)
   const [permUser, setPermUser] = useState<ProfileItem | null>(null);
@@ -429,10 +467,20 @@ export function UsersClient({
                             onClick={() => {
                               setPwUser(p);
                               setNewPassword("");
+                              setShowResetPw(false);
                             }}
                             title="Reset Password"
                           >
                             <KeyRound className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void openPasswordHistory(p)}
+                            title="Riwayat Perubahan Password"
+                          >
+                            <History className="h-3.5 w-3.5" />
                           </Button>
                           <Button
                             type="button"
@@ -569,14 +617,29 @@ export function UsersClient({
               </div>
               <div className="space-y-1">
                 <Label>Password Awal (min. 8 karakter) *</Label>
-                <Input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={tempPassword}
-                  onChange={(e) => setTempPassword(e.target.value)}
-                  placeholder="Minimal 8 karakter"
-                />
+                <div className="relative">
+                  <Input
+                    type={showCreatePw ? "text" : "password"}
+                    required
+                    minLength={8}
+                    value={tempPassword}
+                    onChange={(e) => setTempPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePw((v) => !v)}
+                    aria-label={showCreatePw ? "Sembunyikan password" : "Lihat password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-navy-900"
+                  >
+                    {showCreatePw ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Batal</Button>
@@ -606,13 +669,28 @@ export function UsersClient({
             <form onSubmit={handleResetPassword} className="space-y-3">
               <div className="space-y-1">
                 <Label>Password Baru (min. 8 karakter)</Label>
-                <Input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
+                <div className="relative">
+                  <Input
+                    type={showResetPw ? "text" : "password"}
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetPw((v) => !v)}
+                    aria-label={showResetPw ? "Sembunyikan password" : "Lihat password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-navy-900"
+                  >
+                    {showResetPw ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setPwUser(null)}>Batal</Button>
@@ -622,6 +700,91 @@ export function UsersClient({
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Password History Modal (Super Admin) */}
+      {historyUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setHistoryUser(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-base font-bold text-navy-900">
+                <History className="h-4 w-4 text-electric-500" />
+                Riwayat Perubahan Password
+              </h3>
+              <button
+                type="button"
+                onClick={() => setHistoryUser(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mb-4 text-xs text-slate-500">
+              Akun: <strong>{historyUser.full_name}</strong> ({historyUser.email}). Password disimpan terenkripsi (tidak ditampilkan dalam bentuk teks biasa).
+            </p>
+            {loadingHistory ? (
+              <div className="flex items-center justify-center py-8 text-xs text-slate-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Memuat riwayat...
+              </div>
+            ) : historyRows.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                Belum ada riwayat perubahan password tercatat untuk akun ini.
+              </p>
+            ) : (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {historyRows.map((row) => {
+                  const label =
+                    row.action === "USER_PASSWORD_RESET"
+                      ? "Reset / Ganti Password"
+                      : row.action === "USER_CREATED"
+                        ? "Password Awal Dibuat"
+                        : "Akun Diundang";
+                  return (
+                    <div
+                      key={row.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge
+                          variant={
+                            row.action === "USER_PASSWORD_RESET"
+                              ? "warning"
+                              : "info"
+                          }
+                        >
+                          {label}
+                        </Badge>
+                        <span className="text-[11px] text-slate-500">
+                          {formatDateTimeID(row.created_at)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-600">
+                        Oleh: <strong>{row.actor_email ?? "SYSTEM"}</strong>
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="mt-4 flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setHistoryUser(null)}
+              >
+                Tutup
+              </Button>
+            </div>
           </div>
         </div>
       )}

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getSessionContext } from "@/lib/auth/session";
 import { runCustomerSync } from "@/lib/sync/engine";
+import { runCustomerDedupe } from "@/lib/sync/dedupe";
 
 const MIN_INTERVAL_MS = 55_000; // Rate-limit across multiple open tabs (max 1 auto-sync per minute)
 
@@ -36,11 +37,24 @@ export async function POST() {
     triggeredByEmail: session.email,
   });
 
+  // Automatically archive any lingering short-ID / fallback duplicates replaced by official SMARTPIT codes
+  let deduped = 0;
+  try {
+    const dedupeRes = await runCustomerDedupe({
+      userId: session.userId,
+      email: session.email,
+    });
+    deduped = dedupeRes.archivedCount;
+  } catch {
+    // Non-fatal
+  }
+
   return NextResponse.json({
     skipped: false,
-    changed: result.inserted > 0 || result.updated > 0,
+    changed: result.inserted > 0 || result.updated > 0 || deduped > 0,
     inserted: result.inserted,
     updated: result.updated,
+    deduped,
     skippedRows: result.skipped,
     status: result.status,
   });
